@@ -4,6 +4,7 @@ import { requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
 import { createFirstTimerSchema } from "@/lib/validation/firstTimer";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
+import { readScope, listBaseId, allowArchived } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
@@ -15,14 +16,14 @@ export async function GET(req: Request) {
     const page = Math.max(1, parseInt(searchParams.get("page") ?? "1") || 1);
     const limit = Math.min(1000, Math.max(1, parseInt(searchParams.get("limit") ?? "10") || 10));
     const search = searchParams.get("search") ?? "";
-    const requestedBaseId = searchParams.get("baseId") ?? "";
-    const includeArchived = searchParams.get("includeArchived") === "true";
+    const scope = await readScope(session);
+    const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
 
-    // Non-SUPERADMIN users only ever see their own base.
-    const baseId = session.user.role === "SUPERADMIN" ? requestedBaseId : session.user.baseId;
+    // Restricted callers only ever see their own base (lib/access.ts).
+    const baseId = listBaseId(scope, searchParams.get("baseId"));
 
     const where = {
-      baseId: baseId ? baseId : undefined,
+      baseId,
       name: { contains: search, mode: "insensitive" as const },
       ...notDeleted(includeArchived),
     };

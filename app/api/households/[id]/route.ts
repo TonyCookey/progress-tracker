@@ -4,15 +4,17 @@ import { requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
 import { updateHouseholdSchema } from "@/lib/validation/household";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
+import { readScope, assertBaseRead, allowArchived } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   try {
-    await requireSession();
+    const session = await requireSession();
+    const scope = await readScope(session);
     const { searchParams } = new URL(req.url);
-    const includeArchived = searchParams.get("includeArchived") === "true";
+    const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
 
     const household = await prisma.household.findFirst({
       where: { id: params.id, ...notDeleted(includeArchived) },
@@ -23,6 +25,8 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     });
 
     if (!household) return NextResponse.json({ error: "Household not found" }, { status: 404 });
+    // Base-less households are shared by every base.
+    assertBaseRead(scope, household.baseId, { allowNullBase: true });
 
     return NextResponse.json(household);
   } catch (error) {

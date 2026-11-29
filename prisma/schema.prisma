@@ -95,6 +95,9 @@ model Teen {
   // Set when status becomes GRADUATED; cleared again if the graduation is undone.
   graduatedAt           DateTime?
   graduationNote        String?
+  // Set when status becomes LEFT; cleared again if they come back (S19). Backfilled from
+  // updatedAt for teens already LEFT before the column existed.
+  leftAt                DateTime?
   householdId           String?
   household             Household?              @relation(fields: [householdId], references: [id])
 
@@ -348,6 +351,17 @@ model PasswordResetToken {
   createdAt DateTime  @default(now())
 
   @@index([userId])
+}
+
+// Singleton app-wide switches (key: "default"), seeded by prisma/seeds/refdata.seed.ts (S19).
+// crossBaseReads = non-SUPERADMIN leaders may READ other bases' records (writes stay
+// base-scoped via assertBaseAccess). Default false = restricted to their own base.
+model AppSettings {
+  id             String   @id @default(cuid())
+  key            String   @unique @default("default")
+  crossBaseReads Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 }
 
 model ReportTemplateConfig {

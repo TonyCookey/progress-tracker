@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireRole, handleApiError } from "@/lib/auth";
 import { onRosterWhere } from "@/lib/teens";
+import { readScope, listBaseId } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
@@ -9,8 +10,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   try {
     const session = await requireRole(["SUPERADMIN", "GENERAL"]);
-    const requested = (new URL(req.url).searchParams.get("baseId") ?? "").trim();
-    const baseId = session.user.role === "SUPERADMIN" ? requested || undefined : session.user.baseId;
+    const baseId = listBaseId(await readScope(session), new URL(req.url).searchParams.get("baseId"));
 
     const teens = await prisma.teen.findMany({
       where: { ...onRosterWhere, baseId },

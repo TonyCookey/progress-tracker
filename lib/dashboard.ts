@@ -29,9 +29,11 @@ export async function getDashboardSummary(scopeBaseId?: string): Promise<Dashboa
   const bases = await prisma.base.findMany({ where: scopeBaseId ? { id: scopeBaseId } : {}, orderBy: { name: "asc" } });
   const base = scopeBaseId ? { baseId: scopeBaseId } : {};
 
-  const [teensCount, usersCount, activitiesCount, squadsCount, platoonsCount, roleCounts, teensByBase, groupsByBase, usersByBase, graduatedCount] =
+  const [teensCount, inactiveCount, usersCount, activitiesCount, squadsCount, platoonsCount, roleCounts, teensByBase, groupsByBase, usersByBase, graduatedCount] =
     await Promise.all([
+      // "On the roster" (lib/teens.ts) — the same definition as the lieutenants list default.
       prisma.teen.count({ where: { ...onRosterWhere, ...base } }),
+      prisma.teen.count({ where: { deletedAt: null, status: "INACTIVE", ...base } }),
       prisma.user.count({ where: { deletedAt: null, ...base } }),
       prisma.activity.count({ where: { deletedAt: null, ...base } }),
       prisma.group.count({ where: { type: "SQUAD", deletedAt: null, ...base } }),
@@ -51,7 +53,12 @@ export async function getDashboardSummary(scopeBaseId?: string): Promise<Dashboa
 
   return {
     headline: [
-      { label: "Lieutenants", value: teensCount, href: "/dashboard/lieutenants", hint: "Teens on the roster" },
+      {
+        label: "Lieutenants",
+        value: teensCount,
+        href: scopeBaseId ? `/dashboard/lieutenants?baseId=${scopeBaseId}` : "/dashboard/lieutenants",
+        hint: `On the roster (incl. ${inactiveCount} inactive)`,
+      },
       // "Generals" (UI term) = all active Users, any role — see AGENT.md §2.
       { label: "Generals", value: usersCount, href: scopeBaseId ? `/dashboard/generals?baseId=${scopeBaseId}` : "/dashboard/generals", hint: "Leaders, all roles" },
       { label: "Activities", value: activitiesCount, href: "/dashboard/activities", hint: "All time" },

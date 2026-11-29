@@ -4,17 +4,19 @@ import { getHouseholds } from "@/lib/households";
 import { requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
 import { createHouseholdSchema } from "@/lib/validation/household";
 import { parseOrThrow } from "@/lib/validation/parse";
+import { readScope, allowArchived } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
-    await requireSession();
+    const session = await requireSession();
+    const scope = await readScope(session);
     const { searchParams } = new URL(req.url);
-    const includeArchived = searchParams.get("includeArchived") === "true";
+    const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
 
-    const households = await getHouseholds(includeArchived);
+    const households = await getHouseholds(scope, includeArchived);
     return NextResponse.json(households);
   } catch (error) {
     return handleApiError(error);

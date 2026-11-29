@@ -5,13 +5,14 @@ import { markParticipationSchema } from "@/lib/validation/activity";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { Prisma } from "@prisma/client";
 import { OFF_ROSTER_STATUSES } from "@/lib/teens";
+import { readScope, assertBaseRead } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   try {
-    await requireSession();
+    const session = await requireSession();
     const activityId = params.id;
 
     // Fetch activity details to determine scope
@@ -23,6 +24,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     if (!activity) {
       return NextResponse.json({ error: "Activity not found" }, { status: 404 });
     }
+    assertBaseRead(await readScope(session), activity.isCrossBase ? null : activity.baseId, { allowNullBase: true });
 
     // On the roster for this activity: not Left; graduands only if they graduated after
     // the activity (or were already marked for it), so past registers stay complete.

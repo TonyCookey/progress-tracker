@@ -4,6 +4,7 @@ import { requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
 import { createNewConvertSchema } from "@/lib/validation/newConvert";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
+import { readScope, listBaseId, allowArchived } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
@@ -16,16 +17,16 @@ export async function GET(req: Request) {
     const page = Math.max(1, parseInt(searchParams.get("page") ?? "1") || 1);
     const limit = Math.min(1000, Math.max(1, parseInt(searchParams.get("limit") ?? "10") || 10));
     const search = searchParams.get("search")?.toLowerCase() ?? "";
-    const requestedBaseId = searchParams.get("baseId") ?? "";
-    const includeArchived = searchParams.get("includeArchived") === "true";
+    const scope = await readScope(session);
+    const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
     const skip = (page - 1) * limit;
 
-    // Non-SUPERADMIN users may only ever list their own base's records, regardless
-    // of what baseId (or none) the request asks for.
-    const baseId = session.user.role === "SUPERADMIN" ? requestedBaseId : session.user.baseId;
+    // Restricted callers may only list their own base's records, regardless of what
+    // baseId (or none) the request asks for (lib/access.ts).
+    const baseId = listBaseId(scope, searchParams.get("baseId"));
 
     const where = {
-      baseId: baseId ? baseId : undefined,
+      baseId,
       name: { contains: search, mode: "insensitive" as const },
       ...notDeleted(includeArchived),
     };

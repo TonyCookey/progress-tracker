@@ -130,7 +130,7 @@ export default function GraduandsView() {
 
   const personCell = (g: Graduand) => (
     <Link href={`/dashboard/lieutenants/${g.id}`} className="flex min-w-0 items-center gap-3 hover:underline">
-      {g.imageKey ? <PersonAvatar imageKey={g.imageKey} alt={g.name} size={36} /> : <Avatar name={g.name} size="sm" />}
+      {g.imageKey ? <PersonAvatar subject="teen" id={g.id} imageKey={g.imageKey} alt={g.name} size={36} /> : <Avatar name={g.name} size="sm" />}
       <span className="min-w-0">
         <span className="block truncate font-medium text-neutral-900">{g.name}</span>
         <span className="block truncate text-xs text-neutral-500">{[g.base.name, g.platoon?.name].filter(Boolean).join(" · ")}</span>

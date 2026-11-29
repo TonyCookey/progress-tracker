@@ -5,15 +5,17 @@ import { createActivitySchema } from "@/lib/validation/activity";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
 import { assertGroupsInBase, assertGroupsExist } from "@/lib/validateBaseRefs";
+import { readScope, assertBaseRead, allowArchived } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   try {
-    await requireSession();
+    const session = await requireSession();
+    const scope = await readScope(session);
     const { searchParams } = new URL(req.url);
-    const includeArchived = searchParams.get("includeArchived") === "true";
+    const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
 
     const activity = await prisma.activity.findFirst({
       where: { id: params.id, ...notDeleted(includeArchived) },
@@ -23,6 +25,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     if (!activity) {
       return NextResponse.json({ error: "Activity not found" }, { status: 404 });
     }
+    assertBaseRead(scope, activity.isCrossBase ? null : activity.baseId, { allowNullBase: true });
 
     return NextResponse.json(activity);
   } catch (error) {

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { requireSession, handleApiError } from "@/lib/auth";
+import { readScope, analyticsBaseId } from "@/lib/access";
 import { getNewConvertFunnel } from "@/lib/analytics";
 import { dateRangeSchema, resolveDateRange } from "@/lib/validation/analytics";
 import { parseOrThrow } from "@/lib/validation/parse";
@@ -13,9 +14,8 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const query = parseOrThrow(dateRangeSchema, Object.fromEntries(searchParams));
 
-    let baseId = query.baseId ?? null;
-    if (session.user.role !== "SUPERADMIN") baseId = session.user.baseId;
-    if (baseId) assertBaseAccess(session, baseId);
+    // Cross-base read rule (lib/access.ts); missing baseId → own base for non-SUPERADMIN.
+    const baseId = analyticsBaseId(await readScope(session), query.baseId);
 
     const { from, to } = resolveDateRange(query);
     const result = await getNewConvertFunnel({ baseId, from, to });

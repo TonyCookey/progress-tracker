@@ -4,15 +4,17 @@ import { requireSession, requireRole, assertBaseAccess, handleApiError } from "@
 import { updateNewConvertSchema } from "@/lib/validation/newConvert";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
+import { readScope, assertBaseRead, allowArchived } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   try {
-    await requireSession();
+    const session = await requireSession();
+    const scope = await readScope(session);
     const { searchParams } = new URL(req.url);
-    const includeArchived = searchParams.get("includeArchived") === "true";
+    const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
 
     const newConvert = await prisma.newConvert.findFirst({
       where: { id: params.id, ...notDeleted(includeArchived) },
@@ -22,6 +24,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     if (!newConvert) {
       return NextResponse.json({ error: "New convert not found" }, { status: 404 });
     }
+    assertBaseRead(scope, newConvert.isCrossBase ? null : newConvert.baseId, { allowNullBase: true });
 
     return NextResponse.json(newConvert);
   } catch (error) {

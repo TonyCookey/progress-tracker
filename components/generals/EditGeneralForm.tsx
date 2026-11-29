@@ -99,7 +99,7 @@ export default function EditGeneralForm({ general, onSuccess }: { general: Gener
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="mt-4">
       <div className="flex flex-col items-center gap-2 mb-6">
-        <PersonAvatar imageKey={imageKey} alt={`${general.name}'s profile`} size={96} />
+        <PersonAvatar subject="general" id={general.id} imageKey={imageKey} alt={`${general.name}'s profile`} size={96} />
         <CreateImageField onFileChange={setImageFile} />
       </div>
 

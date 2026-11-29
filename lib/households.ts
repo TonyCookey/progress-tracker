@@ -1,9 +1,11 @@
 import { prisma } from "@/lib/prisma";
 import { notDeleted } from "@/lib/softDelete";
+import { sharedBaseReadWhere, type ReadScope } from "@/lib/accessScope";
 
-export function getHouseholds(includeArchived = false) {
+// Restricted callers see their own base's households plus base-less ones.
+export function getHouseholds(scope: ReadScope, includeArchived = false) {
   return prisma.household.findMany({
-    where: { ...notDeleted(includeArchived) },
+    where: { ...sharedBaseReadWhere(scope), ...notDeleted(includeArchived) },
     include: {
       base: true,
       teens: { where: notDeleted(includeArchived) },

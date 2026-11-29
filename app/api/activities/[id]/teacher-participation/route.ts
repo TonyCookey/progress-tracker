@@ -4,19 +4,21 @@ import { requireSession, assertBaseAccess, handleApiError, ApiError } from "@/li
 import { markTeacherParticipationSchema } from "@/lib/validation/activity";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { safeUserSelect } from "@/lib/users";
+import { readScope, assertBaseRead } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   try {
-    await requireSession();
+    const session = await requireSession();
     const activityId = params.id;
 
     const activity = await prisma.activity.findUnique({ where: { id: activityId } });
     if (!activity) {
       return NextResponse.json({ error: "Activity not found" }, { status: 404 });
     }
+    assertBaseRead(await readScope(session), activity.isCrossBase ? null : activity.baseId, { allowNullBase: true });
 
     const userWhere = activity.isCrossBase || !activity.baseId ? { deletedAt: null } : { deletedAt: null, baseId: activity.baseId };
 

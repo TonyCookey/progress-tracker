@@ -109,7 +109,7 @@ export default function LieutenantTable({ initialBaseId = "", initialStatus = ""
               setPage(1);
             }}
           >
-            <option value="">Current roster</option>
+            <option value="">On the roster</option>
             <option value="ACTIVE">Active</option>
             <option value="INACTIVE">Inactive</option>
             <option value="LEFT">Left</option>
@@ -161,7 +161,7 @@ export default function LieutenantTable({ initialBaseId = "", initialStatus = ""
                 <TableRow key={lt.id}>
                   <TableCell className="flex items-center gap-3">
                     {lt.imageKey ? (
-                      <PersonAvatar imageKey={lt.imageKey} alt={`${lt.name}'s profile`} size={32} />
+                      <PersonAvatar subject="teen" id={lt.id} imageKey={lt.imageKey} alt={`${lt.name}'s profile`} size={32} />
                     ) : (
                       <Avatar name={lt.name ?? "L"} size="sm" />
                     )}
@@ -200,7 +200,7 @@ export default function LieutenantTable({ initialBaseId = "", initialStatus = ""
             <Card key={lt.id} padded className="p-4 flex flex-col gap-2">
               <div className="flex items-center gap-3 mb-2">
                 {lt.imageKey ? (
-                  <PersonAvatar imageKey={lt.imageKey} alt={`${lt.name}'s profile`} size={32} />
+                  <PersonAvatar subject="teen" id={lt.id} imageKey={lt.imageKey} alt={`${lt.name}'s profile`} size={32} />
                 ) : (
                   <Avatar name={lt.name ?? "L"} size="sm" />
                 )}

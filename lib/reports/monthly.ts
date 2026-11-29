@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { notDeleted } from "@/lib/softDelete";
+import { memberAtWhere } from "@/lib/teens";
 
 export type MonthlyReportData = {
   baseId: string;
@@ -22,8 +23,12 @@ export async function getMonthlyReport({ baseId, month, year }: { baseId: string
   const end = new Date(Date.UTC(year, month, 1));
 
   const [membership, sundayActivities, offerings, newConverts] = await Promise.all([
+    // "Estimated membership" = active teens AS OF THE MONTH END (S19), so regenerating
+    // October in December gives the same figure: joined before the end, not deleted, not
+    // graduated/left before the end. INACTIVE has no history, so a teen INACTIVE today is
+    // excluded from every month (accepted approximation — see memberAtWhere).
     prisma.teen.count({
-      where: { baseId, status: "ACTIVE", ...notDeleted(false) },
+      where: { baseId, ...memberAtWhere(end) },
     }),
     prisma.activity.findMany({
       where: {

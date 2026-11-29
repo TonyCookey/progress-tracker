@@ -4,17 +4,19 @@ import { requireSession, requireRole, assertBaseAccess, handleApiError } from "@
 import { updateTeenSchema } from "@/lib/validation/teen";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
-import { assertGroupsInBase } from "@/lib/validateBaseRefs";
+import { assertGroupsInBase, assertHouseholdInBase } from "@/lib/validateBaseRefs";
 import { statusChange } from "@/lib/teens";
+import { readScope, assertBaseRead, allowArchived } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   try {
-    await requireSession();
+    const session = await requireSession();
+    const scope = await readScope(session);
     const { searchParams } = new URL(req.url);
-    const includeArchived = searchParams.get("includeArchived") === "true";
+    const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
 
     const teen = await prisma.teen.findFirst({
       where: { id: params.id, ...notDeleted(includeArchived) },
@@ -38,6 +40,8 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     if (!teen) {
       return NextResponse.json({ error: "Lieutenant not found" }, { status: 404 });
     }
+    // Another base's teen is "not found" unless cross-base reads are on (S19).
+    assertBaseRead(scope, teen.baseId);
 
     // `platoon` is a to-one relation, so Prisma can't filter it out via `include`'s
     // `where` — null it out manually if that platoon was soft-deleted.
@@ -89,6 +93,7 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
 
     await assertGroupsInBase(data.platoonId ? [data.platoonId] : [], data.baseId, "platoonId");
     await assertGroupsInBase(data.squadIds ?? [], data.baseId, "squadIds");
+    await assertHouseholdInBase(data.householdId, data.baseId);
 
     const updatedTeen = await prisma.teen.update({
       where: { id: params.id },

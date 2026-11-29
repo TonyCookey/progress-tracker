@@ -5,7 +5,9 @@ import { requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
 import { createTeenSchema } from "@/lib/validation/teen";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
-import { assertGroupsInBase } from "@/lib/validateBaseRefs";
+import { assertGroupsInBase, assertHouseholdInBase } from "@/lib/validateBaseRefs";
+import { onRosterWhere } from "@/lib/teens";
+import { readScope, listBaseId, allowArchived } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
@@ -20,6 +22,7 @@ export async function POST(req: Request) {
 
     await assertGroupsInBase(groupId ? [groupId] : [], baseId, "groupId");
     await assertGroupsInBase(squadIds, baseId, "squadIds");
+    await assertHouseholdInBase(body.householdId, baseId);
 
     const teen = await prisma.teen.create({
       data: {
@@ -61,21 +64,24 @@ export async function GET(req: Request) {
     const page = Number.isFinite(pageParam) && pageParam > 0 ? pageParam : 1;
     const limit = Number.isFinite(limitParam) ? Math.min(Math.max(limitParam, 1), 100) : 10;
     const search = searchParams.get("search")?.toLowerCase() ?? "";
-    // Only superadmins may look across bases; everyone else is pinned to their own.
-    const requestedBaseId = (searchParams.get("baseId") ?? "").trim();
-    const baseId = session.user.role === "SUPERADMIN" ? requestedBaseId : session.user.baseId;
+    // Cross-base read rule (lib/access.ts): restricted callers are pinned to their own base.
+    const scope = await readScope(session);
+    const baseId = listBaseId(scope, searchParams.get("baseId"));
     const rank = searchParams.get("rank");
     const statusParam = searchParams.get("status");
     const STATUSES = ["ACTIVE", "INACTIVE", "LEFT", "GRADUATED"] as const;
-    // Default list = the current roster; graduands live on their own page (or ?status=GRADUATED).
-    const status: (typeof STATUSES)[number] | { not: "GRADUATED" } = STATUSES.find((s) => s === statusParam) ?? { not: "GRADUATED" };
-    const includeArchived = searchParams.get("includeArchived") === "true";
+    // Default list = "on the roster" (lib/teens.ts onRosterWhere: not LEFT/GRADUATED, INACTIVE
+    // included) — the same definition the dashboard "Lieutenants" count uses (S19).
+    // ?status=… filters explicitly (graduands also have their own page).
+    const explicitStatus = STATUSES.find((s) => s === statusParam);
+    const status = explicitStatus ?? onRosterWhere.status;
+    const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
 
     const skip = (page - 1) * limit;
 
     const where = {
       rank: (rank === "LIEUTENANT" || rank === "CAPTAIN" ? rank : undefined) as "LIEUTENANT" | "CAPTAIN" | undefined,
-      baseId: baseId ? baseId : undefined,
+      baseId,
       status,
       name: {
         contains: search,

@@ -5,6 +5,7 @@ import { createActivitySchema } from "@/lib/validation/activity";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
 import { assertGroupsInBase, assertGroupsExist } from "@/lib/validateBaseRefs";
+import { readScope, sharedBaseReadWhere, allowArchived } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
@@ -57,14 +58,16 @@ export async function POST(req: NextRequest) {
 
 export async function GET(req: NextRequest) {
   try {
-    await requireSession();
+    const session = await requireSession();
+    const scope = await readScope(session);
 
     const { searchParams } = new URL(req.url);
     const baseId = searchParams.get("baseId");
-    const includeArchived = searchParams.get("includeArchived") === "true";
+    const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
 
     const activities = await prisma.activity.findMany({
-      where: { ...(baseId ? { baseId } : {}), ...notDeleted(includeArchived) },
+      // Restricted callers: own base + cross-base (base-less) activities.
+      where: { ...sharedBaseReadWhere(scope), ...(baseId ? { baseId } : {}), ...notDeleted(includeArchived) },
       include: {
         base: true,
         groups: { select: { id: true, name: true, type: true } },

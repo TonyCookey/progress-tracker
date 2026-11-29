@@ -68,7 +68,7 @@ export default function ProfilePage() {
         <div>
           <Card className="flex flex-col items-center space-y-6">
             {/* Avatar */}
-            <PersonAvatar imageKey={imageKey} alt={`${user.name}'s profile`} size={112} />
+            <PersonAvatar subject="general" id={user.id} imageKey={imageKey} alt={`${user.name}'s profile`} size={112} />
             <CreateImageField onFileChange={handleFileChange} />
             {uploading && <p className="text-xs text-neutral-500">Uploading…</p>}
             {/* Info */}

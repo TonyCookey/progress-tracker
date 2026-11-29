@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/prisma";
+import { NO_BASE, type ReadScope } from "@/lib/accessScope";
+import { OFF_ROSTER_STATUSES } from "@/lib/teens";
 
 // Computes the next occurrence of each person's birthday relative to today.
 // Feb 29 birthdays are observed on Mar 1 in non-leap years so everyone gets
@@ -29,7 +31,12 @@ function nextOccurrenceExpr(dobColumn: string) {
 
 const GENERAL_ROLES = `'SUPERADMIN', 'GENERAL', 'COLONEL', 'VOLUNTEER'`;
 
-export async function getUpcomingBirthdays() {
+// Teens: on the roster only (lib/teens.ts). Both teens and generals are limited to the
+// bases the caller may read (`scope` from lib/access.ts readScope). The base id is passed
+// as a bind parameter ($1), never interpolated; NULL = no restriction.
+export async function getUpcomingBirthdays(scope: ReadScope) {
+  const baseParam = scope.allBases ? null : (scope.ownBaseId ?? NO_BASE);
+  const offRoster = OFF_ROSTER_STATUSES.map((s) => `'${s}'`).join(", ");
   const nextTeenBirthday = nextOccurrenceExpr(`t."dateOfBirth"`);
   const nextGeneralBirthday = nextOccurrenceExpr(`u."dateOfBirth"`);
   const nextGeneralAnniversary = nextOccurrenceExpr(`u."anniversaryDate"`);
@@ -50,9 +57,11 @@ export async function getUpcomingBirthdays() {
       WHERE
         t."dateOfBirth" IS NOT NULL
         AND t."deletedAt" IS NULL
+        AND t."status"::text NOT IN (${offRoster})
+        AND ($1::text IS NULL OR t."baseId" = $1::text)
         AND (${nextTeenBirthday}::date - CURRENT_DATE) BETWEEN 0 AND 30
       ORDER BY "nextBirthday"
-    `),
+    `, baseParam),
     prisma.$queryRawUnsafe(`
       SELECT
         u.id,
@@ -67,9 +76,10 @@ export async function getUpcomingBirthdays() {
         u."role" IN (${GENERAL_ROLES})
         AND u."dateOfBirth" IS NOT NULL
         AND u."deletedAt" IS NULL
+        AND ($1::text IS NULL OR u."baseId" = $1::text)
         AND (${nextGeneralBirthday}::date - CURRENT_DATE) BETWEEN 0 AND 30
       ORDER BY "nextBirthday"
-    `),
+    `, baseParam),
     prisma.$queryRawUnsafe(`
       SELECT
         u.id,
@@ -84,9 +94,10 @@ export async function getUpcomingBirthdays() {
         u."role" IN (${GENERAL_ROLES})
         AND u."anniversaryDate" IS NOT NULL
         AND u."deletedAt" IS NULL
+        AND ($1::text IS NULL OR u."baseId" = $1::text)
         AND (${nextGeneralAnniversary}::date - CURRENT_DATE) BETWEEN 0 AND 30
       ORDER BY "nextAnniversary"
-    `),
+    `, baseParam),
   ]);
 
   return { generals, teens, anniversaries };

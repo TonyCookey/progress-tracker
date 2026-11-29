@@ -4,6 +4,7 @@ import { requireSession, assertBaseAccess, handleApiError, ApiError } from "@/li
 import { createOfferingSchema } from "@/lib/validation/offering";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
+import { readScope, listBaseId, allowArchived } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
@@ -18,10 +19,10 @@ export async function GET(req: Request) {
     const page = Number.isFinite(pageParam) && pageParam > 0 ? pageParam : 1;
     const limit = Number.isFinite(limitParam) ? Math.min(Math.max(limitParam, 1), 100) : 10;
     const search = searchParams.get("search")?.toLowerCase() ?? "";
-    // "" = all bases, "cross-base" = offerings not tied to a base. Non-superadmins are
-    // always pinned to their own base.
-    const requestedBaseId = (searchParams.get("baseId") ?? "").trim();
-    const baseId = session.user.role === "SUPERADMIN" ? requestedBaseId : session.user.baseId;
+    // "" = all bases, "cross-base" = offerings not tied to a base. Restricted callers are
+    // pinned to their own base (lib/access.ts).
+    const scope = await readScope(session);
+    const baseId = listBaseId(scope, searchParams.get("baseId"));
     const type = searchParams.get("type") || undefined;
     const parseDay = (v: string | null) => {
       if (!v) return null;
@@ -35,7 +36,7 @@ export async function GET(req: Request) {
       from || to
         ? { date: { ...(from ? { gte: from } : {}), ...(to ? { lt: new Date(to.getTime() + 24 * 60 * 60 * 1000) } : {}) } }
         : {};
-    const includeArchived = searchParams.get("includeArchived") === "true";
+    const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
 
     const skip = (page - 1) * limit;
 

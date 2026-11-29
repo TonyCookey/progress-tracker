@@ -2,7 +2,8 @@ import Link from "next/link";
 import { ArrowUpRightIcon } from "@heroicons/react/24/outline";
 import RequireAuth from "@/components/auth/RequireAuth";
 import { getDashboardSummary } from "@/lib/dashboard";
-import { getSession } from "@/lib/auth";
+import { requirePageSession } from "@/lib/auth";
+import { readScope, listBaseId } from "@/lib/access";
 import DashboardCharts from "@/components/dashboard/DashboardCharts";
 import PageHeader from "@/components/ui/PageHeader";
 import Card from "@/components/ui/Card";
@@ -10,9 +11,10 @@ import Card from "@/components/ui/Card";
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
-  const session = await getSession();
-  const scopeBaseId = session?.user && session.user.role !== "SUPERADMIN" ? session.user.baseId : undefined;
-  if (session?.user?.mustChangePassword) return null; // layout shows the change-password screen
+  const session = await requirePageSession();
+  if (session.user.mustChangePassword) return null; // layout shows the change-password screen
+  // Same read rule as the APIs (lib/access.ts): own base unless cross-base reads are on.
+  const scopeBaseId = listBaseId(await readScope(session));
   const { headline, roles, bases } = await getDashboardSummary(scopeBaseId);
 
   return (

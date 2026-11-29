@@ -4,6 +4,8 @@ import CreateHouseholdModal from "@/components/households/CreateHouseholdModal";
 import { getHouseholds } from "@/lib/households";
 import { getBases } from "@/lib/bases";
 import PageHeader from "@/components/ui/PageHeader";
+import { requirePageSession } from "@/lib/auth";
+import { readScope } from "@/lib/access";
 import Card from "@/components/ui/Card";
 import Avatar from "@/components/ui/Avatar";
 import Badge from "@/components/ui/Badge";
@@ -12,7 +14,9 @@ import EmptyState from "@/components/ui/EmptyState";
 export const dynamic = "force-dynamic";
 
 export default async function HouseholdsPage() {
-  const [households, bases] = await Promise.all([getHouseholds(), getBases()]);
+  const session = await requirePageSession();
+  if (session.user.mustChangePassword) return null; // layout shows the change-password screen
+  const [households, bases] = await Promise.all([getHouseholds(await readScope(session)), getBases()]);
 
   return (
     <RequireAuth>

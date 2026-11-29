@@ -88,6 +88,7 @@ app/
     refdata/                  # Managed dropdown values (activity/offering types), [id] (S7)
     reports/monthly/          # Draft save/load, [id], [id]/download, generate (S3)
     settings/report-template/ # Monthly report section toggles, GET/PUT (S7)
+    settings/access/          # Cross-base READ switch (AppSettings.crossBaseReads), GET/PUT (S19)
   auth/                       # Login / register pages, forgot-password / reset-password/[token] (S7)
   dashboard/                  # All authenticated app pages
     activities/ birthdays/ generals/ lieutenants/ offerings/
@@ -95,7 +96,7 @@ app/
     settings/ (Settings area, S7 — SUPERADMIN-only, see §8) events/ (STUB, redundant) profile/
 components/                   # React components, grouped by domain
   settings/                  # SettingsTabs, BasesPanel, UsersSettingsTable, RefDataPanel,
-                              # ReportTemplatePanel (S7)
+                              # ReportTemplatePanel (S7), AccessPanel (S19)
 lib/                          # prisma singleton, r2 client, date/age/gender helpers,
                                # formatMoney, reports/monthly.ts (aggregation), reports/generatePptx.ts
                                # email.ts (Resend wrapper), passwordReset.ts (token issue/consume),
@@ -125,7 +126,10 @@ See `prisma/schema.prisma` for the source of truth. Key points:
   (`ActivityParticipation`), optional `imageKey` (R2 object key), soft-delete via `deletedAt`.
   Pastoral/growth fields (added S2, all nullable): `phone`, `address`, `school`, `guardianName`,
   `guardianPhone`, `dateJoined` (defaults to `createdAt` for pre-S2 rows, defaults to "now" on
-  create when omitted), `status` ∈ {ACTIVE, INACTIVE, LEFT} (default `ACTIVE`).
+  create when omitted), `status` ∈ {ACTIVE, INACTIVE, LEFT, GRADUATED} (default `ACTIVE`).
+  `graduatedAt`/`graduationNote` (S15) and **`leftAt`** (S19, nullable; backfilled from `updatedAt`
+  for rows already LEFT) are kept in sync with `status` by `statusChange()` in `lib/teens.ts` —
+  always go through it when changing a teen's status. Roster definitions: see §9 (S19).
 - **Group**: `type` ∈ {PLATOON, SQUAD}, one leader (`User`), supporters (`GroupSupport`), members
   (`GroupMember`, squads only — platoon membership is via `Teen.groupId`), teens, activities,
   soft-delete via `deletedAt`. Deleting a group with active (non-deleted) teens is blocked (409).
@@ -194,8 +198,15 @@ therefore survives a "delete".
   **Not yet consumed by report generation** — `lib/reports/monthly.ts`/`generatePptx.ts` always
   render every section regardless of this config; wiring it in is unfinished follow-up work.
 
+- **AppSettings** (added S19): singleton row (`key: "default"`, upserted by
+  `prisma/seeds/refdata.seed.ts` with `update: {}` so a deploy never resets it). `crossBaseReads`
+  (default **false**) = may non-SUPERADMIN leaders READ other bases' records. Managed from
+  **Settings → Access** (`components/settings/AccessPanel.tsx`, `GET/PUT /api/settings/access`,
+  SUPERADMIN-only, zod `accessSettingsSchema`). Consumed only through `lib/access.ts` (§8).
+
 > NewConvert, MonthlyReport, Base.label were modeled in S3 (see above); Household in S6; RefData,
-> PasswordResetToken, ReportTemplateConfig, and Base.name uniqueness in S7.
+> PasswordResetToken, ReportTemplateConfig, and Base.name uniqueness in S7; AppSettings and
+> Teen.leftAt in S19 (migration `20261129120000_add_app_settings_and_teen_left_at`, additive).
 
 > **Deliberately NOT modeled:** expenses and account/bank balances are **not** tracked in-app — the
 > app is not the source of truth for them. In the monthly report the admin types opening balance,
@@ -293,18 +304,50 @@ EMAIL_FROM=              # e.g. "DA Progress Tracker <no-reply@yourdomain.com>"
   `app/api/auth/[...nextauth]/route.ts`. Any server code can call `getServerSession(authOptions)`.
 
 ### `lib/auth.ts` helpers (implemented in S0)
-- `getSession()` → `getServerSession(authOptions)`.
+- `getSession()` → `getServerSession(authOptions)`. Trusts the JWT — **don't use it in pages**.
+- **(S19)** `getActiveSession()` → server-component equivalent of `requireSession()`: the session
+  only if the user still exists and isn't deactivated (fresh `mustChangePassword`), else `null`.
+  `requirePageSession()` = same, but `redirect("/auth/login")` on null. `app/dashboard/layout.tsx`
+  redirects on null; every server page that reads data calls `requirePageSession()` (dashboard,
+  birthdays, platoons, squads, households, reports). The NextAuth `session` callback also returns
+  an **empty session** for a missing/deactivated user, so `useSession()` says "unauthenticated" and
+  the login page's `GuestOnly` doesn't bounce them back to `/dashboard` (redirect loop).
 - `requireSession()` → returns the session or throws `ApiError(401)`. **(S7)** Also re-checks the
   user's `deletedAt` against the DB on every call — a user deactivated mid-session is rejected on
   their very next request, rather than only being blocked at their next login. `authorize()` in the
   Credentials provider separately blocks a deactivated user from signing in at all.
+  **(S19)** A session with no `user.id` (user no longer resolves) → 401, not a Prisma 500.
 - `requireRole(roles: UserRole[])` → throws `ApiError(401)` if unauthenticated, `ApiError(403)` if
   the role isn't in `roles`.
 - `assertBaseAccess(session, baseId)` → non-`SUPERADMIN` users may only mutate data whose `baseId`
   equals their own `session.user.baseId`. A `null`/missing `baseId` (cross-base data) is
   **SUPERADMIN-only** — a base-scoped leader cannot create/edit cross-base records.
 - `ApiError` + `handleApiError(e)` → routes `try { ... } catch (e) { return handleApiError(e); }`
-  and get a consistent `{ error, fieldErrors? }` JSON body with the right status.
+  and get a consistent `{ error, fieldErrors? }` JSON body with the right status. **(S19)** Prisma
+  `P2025` (record not found on update/delete) maps to **404**, so DELETE/PUT on a bad id is 404.
+
+### Cross-base READ rule — `lib/access.ts` (S19)
+One rule, one switch, for every read path (API GETs **and** server pages):
+- SUPERADMIN reads everything. Everyone else reads **only their own base** unless Settings →
+  Access (`AppSettings.crossBaseReads`) is on, in which case they read all bases (read-only).
+- `readScope(session)` → `{ allBases, ownBaseId, superadmin }`; reads the setting at most once
+  per request (cached on the session object). Then:
+  - `baseReadWhere(scope)` — spread into `where` for required-`baseId` models (Teen, User, Group);
+  - `sharedBaseReadWhere(scope)` — nullable-`baseId` models (Activity, Household): restricted
+    callers also see base-less (cross-base) rows;
+  - `listBaseId(scope, requested)` — lists with a `?baseId=` filter (lieutenants, offerings, new
+    converts, first timers, graduands, generals, dashboard): restricted → pinned to own base;
+  - `analyticsBaseId(scope, requested)` — analytics keep the S11 default (missing → own base);
+  - `assertBaseRead(scope, baseId, { allowNullBase })` — detail GETs; hidden rows are **404**;
+  - `allowArchived(scope, flag)` — `?includeArchived=true` is honoured for **SUPERADMIN only**.
+- Pure helpers live in `lib/accessScope.ts` (no imports) so `lib/users.ts`/`lib/groups.ts`/
+  `lib/households.ts`/`lib/getUpcomingBirthdays.ts` can take a `ReadScope` without an import
+  cycle through `lib/auth.ts`. `getGroups`, `getUsers`, `getHouseholds`, `getUpcomingBirthdays`
+  now **require** a scope argument.
+- **Never** add ad-hoc `role === "SUPERADMIN"` checks to a read path, and never use
+  `assertBaseAccess` for a read. **Writes are unchanged**: `assertBaseAccess` regardless of the
+  toggle. Role rules for COLONEL/VOLUNTEER are deliberately untouched (review #4, deferred).
+- A General's own profile (`GET /api/generals/[id]` for self) is always readable.
 
 ### Enforcement applied to every route under `app/api/*`
 - All `GET`s require a valid session (`requireSession()`).
@@ -457,8 +500,9 @@ same `lib/` functions, so there's one source of truth for each query.
   `subject` is `"teen" | "general"`, mapping to the right `upload-url`/`save-image` routes internally.
   It still assumes the file is already prepared and does not re-compress. `components/lieutenants/
   AvatarImage.tsx` (`LieutenantAvatar`) → **`components/ui/PersonAvatar.tsx`**, used by both teen and
-  general call sites; it still calls the (subject-agnostic) `lieutenants/get-image-url` route to mint
-  a signed URL from any `imageKey` — that route was **not** duplicated or renamed. The General routes
+  general call sites; it still calls the `lieutenants/get-image-url` route — that route was **not**
+  duplicated or renamed. **(S19)** It no longer signs an arbitrary `imageKey`: it takes
+  `{ subject, id }` and signs the stored key of that record (see the S19 notes below). The General routes
   (`app/api/generals/upload-url`, `.../save-image`) mirror the Teen ones in shape but **not**
   authorization: they check **self-or-SUPERADMIN** (`session.user.role === "SUPERADMIN" ||
   session.user.id === userId`), not `assertBaseAccess` — a General's own photo isn't base-scoped data,
@@ -497,8 +541,34 @@ same `lib/` functions, so there's one source of truth for each query.
   hand. Enforced server-side: `requireSession` returns 403 for flagged accounts (except the
   change-password route) and the dashboard layout withholds page content until they change it.
 - List APIs `GET /api/lieutenants` and `GET /api/offerings` now pin non-superadmins to their own base.
+  **(S19: superseded — every read now goes through `lib/access.ts`, see §8.)**
 
 ---
+
+### Nov 29 2026 — S19: access & data integrity
+- **R2 keys are never client-chosen.** `POST /api/lieutenants/get-image-url` takes
+  `{ subject: "teen" | "general", id }` (zod `.strict()` — a raw `key` is a 400), loads the record,
+  applies the §8 read rule (teen: `assertBaseRead`; general: any signed-in user) and signs **that
+  record's** `imageKey` (404 if none). `PersonAvatar` now needs `subject` + `id` props (`imageKey`
+  only says whether there is a photo / triggers a refetch). Both `save-image` routes zod-validate
+  and reject a `key` not matching `lieutenant/<teenId>/<nanoid>.jpg` / `general/<userId>/<nanoid>.jpg`
+  (400), and only `DeleteObject` a previous key that has that subject's own prefix. Report files
+  keep their own `reports/monthly/[id]/download` route.
+- **Roster definitions (`lib/teens.ts`) — use them, don't hand-roll status filters:**
+  - `onRosterWhere` = not deleted, status not LEFT/GRADUATED (**INACTIVE included**). Used by the
+    dashboard "Lieutenants" tile (hint "On the roster (incl. N inactive)"), the **default
+    lieutenants list** (LEFT is now excluded too — `?status=` still filters explicitly), birthdays,
+    group-delete checks. Dashboard count and list default match per base and overall.
+  - `activeWhere` = on roster AND ACTIVE. Group sizes, analytics denominators.
+  - `memberAtWhere(end)` = member as of a month end (joined `dateJoined ?? createdAt` < end, not
+    deleted, no `graduatedAt`/`leftAt` < end, a LEFT/GRADUATED row with no date counts as gone,
+    and not INACTIVE **today** — INACTIVE has no history, accepted approximation). The monthly
+    report "Estimated membership" uses it, so regenerating an old month gives the same number.
+- **Growth** (`getMembershipGrowth`) no longer drops LEFT teens from every month: a leaver counts
+  until the month of `leftAt`, like a graduand; each month reports `left` alongside `graduated`
+  (chart legend "Left that month").
+- **Teen ↔ household base check**: create/PUT teen run `assertHouseholdInBase` (lib/validateBaseRefs)
+  — the household must be the teen's base or base-less, else 400.
 
 ### Nov 28 2026 — S15: graduation, auth fixes, responsive shell
 - **Graduation.** `TeenStatus.GRADUATED` + `Teen.graduatedAt` / `graduationNote` (migration

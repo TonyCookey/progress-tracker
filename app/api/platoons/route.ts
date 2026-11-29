@@ -6,18 +6,19 @@ import { requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
 import { createGroupSchema } from "@/lib/validation/group";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { assertUsersInBase } from "@/lib/validateBaseRefs";
+import { readScope } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
-    await requireSession();
+    const session = await requireSession();
 
     const url = new URL(req.url);
     const type: GroupType = url.searchParams.get("type") as GroupType;
 
-    const squads = await getGroups(type);
+    const squads = await getGroups(type, await readScope(session));
     return NextResponse.json(squads);
   } catch (error) {
     return handleApiError(error);

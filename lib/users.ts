@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { notDeleted } from "@/lib/softDelete";
+import { baseReadWhere, type ReadScope } from "@/lib/accessScope";
 
 // Excludes the bcrypt `password` hash — every route that returns User records
 // to the client must select through this instead of a bare findMany/include.
@@ -21,9 +22,10 @@ export const safeUserSelect = {
   deletedAt: true,
 } as const;
 
-export function getUsers(includeArchived = false) {
+// `scope` (lib/access.ts readScope) limits the list to the bases the caller may read.
+export function getUsers(scope: ReadScope, includeArchived = false) {
   return prisma.user.findMany({
-    where: notDeleted(includeArchived),
+    where: { ...baseReadWhere(scope), ...notDeleted(includeArchived) },
     select: safeUserSelect,
   });
 }

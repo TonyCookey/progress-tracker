@@ -7,15 +7,17 @@ import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
 import { safeUserSelect } from "@/lib/users";
 import { assertUsersInBase } from "@/lib/validateBaseRefs";
+import { readScope, assertBaseRead, allowArchived } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   try {
-    await requireSession();
+    const session = await requireSession();
+    const scope = await readScope(session);
     const { searchParams } = new URL(req.url);
-    const includeArchived = searchParams.get("includeArchived") === "true";
+    const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
 
     const group = await prisma.group.findFirst({
       where: { id: params.id, ...notDeleted(includeArchived) },
@@ -32,6 +34,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     });
 
     if (!group) return NextResponse.json("Group not found", { status: 404 });
+    assertBaseRead(scope, group.baseId);
 
     // `leader` is a required to-one relation, so Prisma can't filter it out via
     // `include`'s `where` — null it out manually if that general was soft-deleted.

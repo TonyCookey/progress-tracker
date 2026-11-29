@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSession, requireRole, handleApiError, ApiError } from "@/lib/auth";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { graduateTeensSchema } from "@/lib/validation/graduation";
+import { readScope, listBaseId } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
@@ -13,8 +14,7 @@ export async function GET(req: Request) {
   try {
     const session = await requireSession();
     const { searchParams } = new URL(req.url);
-    const isSuperAdmin = session.user.role === "SUPERADMIN";
-    const baseId = isSuperAdmin ? (searchParams.get("baseId") ?? "").trim() || undefined : session.user.baseId;
+    const baseId = listBaseId(await readScope(session), searchParams.get("baseId"));
     const yearParam = parseInt(searchParams.get("year") ?? "");
     const year = Number.isFinite(yearParam) ? yearParam : null;
     const search = (searchParams.get("search") ?? "").trim();

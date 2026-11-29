@@ -105,7 +105,7 @@ export default function GeneralDetailsPage() {
         {/* Profile Card */}
         <Card className="flex-1 flex items-center gap-6">
           {general.imageKey ? (
-            <PersonAvatar imageKey={general.imageKey} alt={`${general.name}'s profile`} size={80} />
+            <PersonAvatar subject="general" id={general.id} imageKey={general.imageKey} alt={`${general.name}'s profile`} size={80} />
           ) : (
             <Avatar name={general.name ?? "?"} size="lg" />
           )}

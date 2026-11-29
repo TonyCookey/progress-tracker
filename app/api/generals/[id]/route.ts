@@ -5,15 +5,17 @@ import { updateGeneralSchema, toggleActiveSchema } from "@/lib/validation/genera
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
 import { safeUserSelect } from "@/lib/users";
+import { readScope, assertBaseRead, allowArchived } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   try {
-    await requireSession();
+    const session = await requireSession();
+    const scope = await readScope(session);
     const { searchParams } = new URL(req.url);
-    const includeArchived = searchParams.get("includeArchived") === "true";
+    const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
 
     const general = await prisma.user.findFirst({
       where: { id: params.id, ...notDeleted(includeArchived) },
@@ -34,6 +36,8 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     if (!general) {
       return NextResponse.json({ error: "General not found" }, { status: 404 });
     }
+    // Your own profile is always readable; other bases' leaders only with cross-base reads.
+    if (general.id !== session.user.id) assertBaseRead(scope, general.baseId);
 
     const groups = [...general.leadingGroups, ...general.supportingGroups.map((s) => s.group)];
     const platoonIds = groups.filter((g) => g.type === "PLATOON").map((g) => g.id);

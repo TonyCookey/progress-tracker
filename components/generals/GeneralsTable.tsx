@@ -118,7 +118,7 @@ export default function GeneralsTable({ initialRole = "", initialBaseId = "" }: 
                   <TableRow key={general.id}>
                     <TableCell className="flex items-center gap-3">
                       {general.imageKey ? (
-                        <PersonAvatar imageKey={general.imageKey} alt={`${general.name}'s profile`} size={32} />
+                        <PersonAvatar subject="general" id={general.id} imageKey={general.imageKey} alt={`${general.name}'s profile`} size={32} />
                       ) : (
                         <Avatar name={general.name ?? "G"} size="sm" />
                       )}
