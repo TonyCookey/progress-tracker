@@ -56,6 +56,12 @@ export async function POST(req: NextRequest) {
   }
 }
 
+function parseDay(value: string | null) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const d = new Date(`${value}T00:00:00.000Z`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 export async function GET(req: NextRequest) {
   try {
     const session = await requireSession();
@@ -65,9 +71,19 @@ export async function GET(req: NextRequest) {
     const baseId = searchParams.get("baseId");
     const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
 
-    const activities = await prisma.activity.findMany({
+    // Optional date window (S16, dashboard "Take attendance" prompt): ?from=YYYY-MM-DD&to=YYYY-MM-DD, `to` inclusive.
+    const from = parseDay(searchParams.get("from"));
+    const toDay = parseDay(searchParams.get("to"));
+    const to = toDay ? new Date(toDay.getTime() + 24 * 60 * 60 * 1000) : null;
+
+    const found = await prisma.activity.findMany({
       // Restricted callers: own base + cross-base (base-less) activities.
-      where: { ...sharedBaseReadWhere(scope), ...(baseId ? { baseId } : {}), ...notDeleted(includeArchived) },
+      where: {
+        ...sharedBaseReadWhere(scope),
+        ...(baseId ? { baseId } : {}),
+        ...notDeleted(includeArchived),
+        ...(from || to ? { date: { ...(from ? { gte: from } : {}), ...(to ? { lt: to } : {}) } } : {}),
+      },
       include: {
         base: true,
         groups: { select: { id: true, name: true, type: true } },
@@ -77,6 +93,14 @@ export async function GET(req: NextRequest) {
         date: "desc",
       },
     });
+
+    // markedCount = participation rows of any kind (present or absent). 0 = attendance
+    // "Not recorded" (S16 #13) - distinct from "recorded, nobody present".
+    const marked = found.length
+      ? await prisma.activityParticipation.groupBy({ by: ["activityId"], where: { activityId: { in: found.map((a) => a.id) } }, _count: { _all: true } })
+      : [];
+    const markedById = new Map(marked.map((m) => [m.activityId, m._count._all]));
+    const activities = found.map((a) => ({ ...a, markedCount: markedById.get(a.id) ?? 0 }));
 
     return NextResponse.json(activities);
   } catch (error) {

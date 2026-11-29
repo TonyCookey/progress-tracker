@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import LoadingSpinner from "../common/LoadingSpinner";
-import { EyeIcon, ArrowRightIcon } from "@heroicons/react/24/outline";
+import { EyeIcon, ArrowRightIcon, ClipboardDocumentCheckIcon } from "@heroicons/react/24/outline";
+import LinkButton from "@/components/ui/LinkButton";
 import Link from "next/link";
 import Card from "@/components/ui/Card";
 import Badge from "@/components/ui/Badge";
@@ -22,6 +23,8 @@ type Activity = {
   base?: { name: string };
   groups: { id: string; name: string; type: "PLATOON" | "SQUAD" }[];
   _count?: { teenParticipation: number };
+  /** Participation rows of any kind; 0 = attendance not recorded yet (S16). */
+  markedCount?: number;
 };
 
 const PAGE_SIZE = 15;
@@ -29,6 +32,29 @@ const filterClass =
   "border border-neutral-300 rounded-lg px-3 py-2 w-full sm:w-auto text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-accent-400 focus:border-accent-500 bg-white";
 
 const activityDate = (iso: string) => formatDateUTC(iso, { day: "numeric", month: "short", year: "numeric" });
+
+const isRecorded = (a: Activity) => (a.markedCount ?? a._count?.teenParticipation ?? 0) > 0;
+
+// "Take attendance" entry point (S16): opens the register on the activity page.
+function TakeAttendanceButton({ activity, className }: { activity: Activity; className?: string }) {
+  const recorded = isRecorded(activity);
+  return (
+    <LinkButton
+      href={`/dashboard/activities/${activity.id}#register`}
+      size="sm"
+      variant={recorded ? "secondary" : "primary"}
+      leftIcon={<ClipboardDocumentCheckIcon className="h-4 w-4" />}
+      className={className}
+    >
+      {recorded ? "Attendance" : "Take attendance"}
+    </LinkButton>
+  );
+}
+
+function PresentCell({ activity }: { activity: Activity }) {
+  if (!isRecorded(activity)) return <span className="text-xs text-warning-700">Not recorded</span>;
+  return <>{activity._count?.teenParticipation ?? 0}</>;
+}
 
 function GroupsCell({ groups }: { groups: Activity["groups"] }) {
   if (!groups?.length) return <span className="text-neutral-400 text-sm">Everyone</span>;
@@ -149,12 +175,15 @@ export default function ActivitiesTable() {
                         <GroupsCell groups={activity.groups} />
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
-                        {activity._count?.teenParticipation ? activity._count.teenParticipation : <span className="text-xs text-warning-700">Not marked</span>}
+                        <PresentCell activity={activity} />
                       </TableCell>
                       <TableCell>
-                        <Link href={`/dashboard/activities/${activity.id}`} title="View" className="inline-flex p-2 rounded-pill hover:bg-accent-50 transition">
-                          <EyeIcon className="w-5 h-5 text-accent-600" />
-                        </Link>
+                        <div className="flex items-center gap-1 whitespace-nowrap">
+                          <TakeAttendanceButton activity={activity} />
+                          <Link href={`/dashboard/activities/${activity.id}`} title="View" className="inline-flex p-2 rounded-pill hover:bg-accent-50 transition">
+                            <EyeIcon className="w-5 h-5 text-accent-600" />
+                          </Link>
+                        </div>
                       </TableCell>
                     </TableRow>
                   ))}
@@ -177,9 +206,12 @@ export default function ActivitiesTable() {
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-neutral-600">
                   <span>{activityDate(activity.date)}</span>
                   <span>{activity.isCrossBase ? "Cross Base" : (activity.base?.name ?? "-")}</span>
-                  <span>{activity._count?.teenParticipation ? `${activity._count.teenParticipation} present` : "Not marked"}</span>
+                  <span className={isRecorded(activity) ? undefined : "text-warning-700"}>
+                    {isRecorded(activity) ? `${activity._count?.teenParticipation ?? 0} present` : "Not recorded"}
+                  </span>
                 </div>
                 <GroupsCell groups={activity.groups} />
+                <TakeAttendanceButton activity={activity} className="self-start" />
               </Card>
             ))}
           </div>

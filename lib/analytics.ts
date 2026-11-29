@@ -180,10 +180,12 @@ export async function getOfferingPerAttendee({ baseId, from, to }: DateRange): P
 // Attendance analytics
 //
 // Every attendance metric below is built on one shared "attendance context": the
-// activities in scope (with which teens attended) plus the active roster (with which
-// platoon/squads each teen is in). That lets us answer "who was *expected* at this
-// activity" accurately:
-//   - a base activity expects that base's active teens; a cross-base one expects everyone
+// activities in scope (with which teens attended) plus the attendance roster (with which
+// platoon/squads each teen is in and when they joined / went). That lets us answer "who
+// was *expected* at this activity" accurately:
+//   - only teens on the roster on the activity's date (joined by then, not yet left or
+//     graduated - see attendanceRosterWhere / onRosterAt, S16)
+//   - a base activity expects that base's teens; a cross-base one expects everyone
 //   - an activity tied to platoons/squads expects only members of those groups
 // Previously the denominator was always the whole base roster, so a single-platoon
 // activity showed a misleadingly low rate.
@@ -196,9 +198,18 @@ export async function getOfferingPerAttendee({ baseId, from, to }: DateRange): P
 export type GroupFilter = { platoonIds?: string[]; squadIds?: string[] };
 export type AnalyticsScope = DateRange & GroupFilter;
 
-// "Active roster" for analytics denominators = `activeWhere` (lib/teens.ts): on the roster
-// AND status ACTIVE — the same definition the monthly report membership uses.
+// "Active roster" for headcount-style analytics (demographics, group sizes) = `activeWhere`
+// (lib/teens.ts): on the roster AND status ACTIVE.
 const activeTeenFilter = activeWhere;
+
+// Attendance roster (S16, review #2): who could have been *expected* at an activity is
+// decided per activity date, not by today's status. A teen is expected at an activity
+// only if, on that date, they had joined (`dateJoined ?? createdAt` <= date) and had not
+// yet graduated/left (`graduatedAt` / `leftAt` > date) - the same rule as `memberAtWhere`,
+// so a LEFT/GRADUATED teen with no recorded date counts as already gone. Deleted teens are
+// excluded, and INACTIVE teens stay out of the analytics roster entirely (INACTIVE has no
+// history - same accepted approximation as memberAtWhere).
+const attendanceRosterWhere: Prisma.TeenWhereInput = { deletedAt: null, status: { not: "INACTIVE" } };
 
 function hasGroupFilter(f: GroupFilter) {
   return !!(f.platoonIds?.length || f.squadIds?.length);
@@ -221,7 +232,19 @@ function activityGroupWhere(f: GroupFilter): Prisma.ActivityWhereInput {
   return { OR: [{ groups: { none: {} } }, { groups: { some: { id: { in: ids } } } }] };
 }
 
-type RosterTeen = { id: string; name: string; baseId: string; groupId: string | null; squadIds: string[] };
+type RosterTeen = {
+  id: string;
+  name: string;
+  baseId: string;
+  groupId: string | null;
+  squadIds: string[];
+  /** Status today - engagement / drop-off only report on teens who are ACTIVE now. */
+  activeNow: boolean;
+  /** dateJoined ?? createdAt */
+  joinedAt: Date;
+  /** First day they were no longer on the roster (graduatedAt / leftAt), or null if still on it. */
+  offAt: Date | null;
+};
 
 type ContextActivity = {
   id: string;
@@ -229,6 +252,7 @@ type ContextActivity = {
   type: string;
   date: Date;
   baseId: string | null;
+  baseName: string | null;
   groupIds: string[];
   attendees: Set<string>;
   recorded: boolean;
@@ -236,10 +260,35 @@ type ContextActivity = {
 
 async function loadRoster(baseId: string | null | undefined, f: GroupFilter): Promise<RosterTeen[]> {
   const teens = await prisma.teen.findMany({
-    where: { baseId: baseId ?? undefined, ...activeTeenFilter, ...teenGroupWhere(f) },
-    select: { id: true, name: true, baseId: true, groupId: true, squadMemberships: { select: { groupId: true } } },
+    where: { baseId: baseId ?? undefined, ...attendanceRosterWhere, ...teenGroupWhere(f) },
+    select: {
+      id: true,
+      name: true,
+      baseId: true,
+      groupId: true,
+      status: true,
+      dateJoined: true,
+      createdAt: true,
+      graduatedAt: true,
+      leftAt: true,
+      squadMemberships: { select: { groupId: true } },
+    },
   });
-  return teens.map((t) => ({ id: t.id, name: t.name, baseId: t.baseId, groupId: t.groupId, squadIds: t.squadMemberships.map((m) => m.groupId) }));
+  return teens.map((t) => {
+    // A GRADUATED/LEFT teen with no recorded date is treated as already off the roster.
+    const graduatedAt = t.status === "GRADUATED" ? (t.graduatedAt ?? new Date(0)) : null;
+    const leftAt = t.status === "LEFT" ? (t.leftAt ?? new Date(0)) : null;
+    return {
+      id: t.id,
+      name: t.name,
+      baseId: t.baseId,
+      groupId: t.groupId,
+      squadIds: t.squadMemberships.map((m) => m.groupId),
+      activeNow: t.status === "ACTIVE",
+      joinedAt: t.dateJoined ?? t.createdAt,
+      offAt: graduatedAt ?? leftAt,
+    };
+  });
 }
 
 async function loadActivities({
@@ -263,6 +312,7 @@ async function loadActivities({
       type: true,
       date: true,
       baseId: true,
+      base: { select: { name: true } },
       groups: { select: { id: true } },
       teenParticipation: {
         where: { attended: true, ...(hasGroupFilter(f) ? { teen: teenGroupWhere(f) } : {}) },
@@ -279,14 +329,21 @@ async function loadActivities({
     type: a.type,
     date: a.date,
     baseId: a.baseId,
+    baseName: a.base?.name ?? null,
     groupIds: a.groups.map((g) => g.id),
     attendees: new Set(a.teenParticipation.map((p) => p.teenId)),
     recorded: a._count.teenParticipation > 0,
   }));
 }
 
+/** On the roster on the activity's date: joined on/before it, not yet graduated/left. */
+function onRosterAt(teen: RosterTeen, date: Date) {
+  return teen.joinedAt <= date && (!teen.offAt || teen.offAt > date);
+}
+
 function isExpected(activity: ContextActivity, teen: RosterTeen) {
   if (activity.baseId && activity.baseId !== teen.baseId) return false;
+  if (!onRosterAt(teen, activity.date)) return false;
   if (!activity.groupIds.length) return true;
   if (teen.groupId && activity.groupIds.includes(teen.groupId)) return true;
   return teen.squadIds.some((id) => activity.groupIds.includes(id));
@@ -301,6 +358,9 @@ export type AttendanceTrendPoint = {
   name: string;
   date: string;
   type: string;
+  /** null = cross-base activity (lets the all-bases chart split one series per base, #22). */
+  baseId: string | null;
+  baseName: string | null;
   attended: number;
   expected: number;
   newCount: number;
@@ -352,6 +412,8 @@ export async function getAttendanceTrend(
       name: activity.name,
       date: activity.date.toISOString(),
       type: activity.type,
+      baseId: activity.baseId,
+      baseName: activity.baseName,
       attended: activity.attendees.size,
       expected: expectedTeens.length,
       newCount,
@@ -462,7 +524,9 @@ export async function getAttendanceDropoff({
   const attendedBefore = new Set<string>();
   const attendedInPeriod = new Set<string>();
 
-  for (const teen of roster) {
+  // Only teens who are ACTIVE today can need follow-up; which activities count as
+  // "expected" for them is still decided per activity date (joined by then).
+  for (const teen of roster.filter((t) => t.activeNow)) {
     const expected = recorded.filter((a) => isExpected(a, teen));
     let streak = 0;
     let lastAttended: Date | null = null;
@@ -514,7 +578,11 @@ export async function getEngagement(scope: AnalyticsScope & { activityType?: str
 
   const counts = new Map<EngagementBucket, number>();
   const notSeen: { id: string; name: string }[] = [];
-  for (const teen of roster) {
+  // Buckets describe teens who are ACTIVE today; each teen's share is over the recorded
+  // activities they were expected at *on those dates* (so a November joiner isn't marked
+  // down for June services they couldn't have attended).
+  const activeRoster = roster.filter((t) => t.activeNow);
+  for (const teen of activeRoster) {
     const expected = recorded.filter((a) => isExpected(a, teen));
     let bucket: EngagementBucket;
     if (!expected.length) bucket = "No activities yet";
@@ -531,7 +599,7 @@ export async function getEngagement(scope: AnalyticsScope & { activityType?: str
 
   return {
     buckets: ENGAGEMENT_ORDER.filter((b) => counts.has(b)).map((bucket) => ({ bucket, count: counts.get(bucket) ?? 0 })),
-    totalActive: roster.length,
+    totalActive: activeRoster.length,
     notSeen: notSeen.sort((a, b) => a.name.localeCompare(b.name)).slice(0, 50),
   };
 }

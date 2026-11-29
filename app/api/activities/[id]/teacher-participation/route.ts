@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { NextResponse } from "next/server";
 import { requireSession, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
-import { markTeacherParticipationSchema } from "@/lib/validation/activity";
+import { markTeacherParticipationSchema, bulkTeacherParticipationSchema } from "@/lib/validation/activity";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { safeUserSelect } from "@/lib/users";
 import { readScope, assertBaseRead } from "@/lib/access";
@@ -92,6 +92,66 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     }
 
     return NextResponse.json({ success: true, participation });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+/**
+ * Bulk save (S16): `{ marks: [{ userId, attended }] }`, max 1000 - the Generals tab of
+ * the attendance register. Same rules as PATCH for every mark, one transaction, all or
+ * nothing (`fieldErrors[userId]` on a rejected mark). Role/notes are left untouched.
+ */
+export async function PUT(req: Request, { params }: { params: { id: string } }) {
+  try {
+    const session = await requireSession();
+    const activityId = params.id;
+    const { marks } = parseOrThrow(bulkTeacherParticipationSchema, await req.json());
+
+    const activity = await prisma.activity.findUnique({ where: { id: activityId } });
+    if (!activity) {
+      return NextResponse.json({ error: "Activity not found" }, { status: 404 });
+    }
+    if (!activity.isCrossBase) {
+      assertBaseAccess(session, activity.baseId);
+    }
+
+    const byUser = new Map(marks.map((m) => [m.userId, m.attended]));
+    const userIds = Array.from(byUser.keys());
+
+    const result = await prisma.$transaction(async (tx) => {
+      const [users, existing] = await Promise.all([
+        tx.user.findMany({ where: { id: { in: userIds } }, select: { id: true, baseId: true, deletedAt: true } }),
+        tx.teacherParticipation.findMany({ where: { activityId, userId: { in: userIds } }, select: { userId: true } }),
+      ]);
+      const userById = new Map(users.map((u) => [u.id, u]));
+      const existingIds = new Set(existing.map((p) => p.userId));
+
+      const fieldErrors: Record<string, string[]> = {};
+      for (const userId of userIds) {
+        if (existingIds.has(userId)) continue;
+        const user = userById.get(userId);
+        if (!user || user.deletedAt) fieldErrors[userId] = ["User is not active"];
+        else if (!activity.isCrossBase && activity.baseId && user.baseId !== activity.baseId) fieldErrors[userId] = ["User is not in this activity's scope"];
+      }
+      if (Object.keys(fieldErrors).length) {
+        throw new ApiError(400, `${Object.keys(fieldErrors).length} mark(s) could not be saved`, fieldErrors);
+      }
+
+      const toCreate = userIds.filter((id) => !existingIds.has(id));
+      const present = userIds.filter((id) => existingIds.has(id) && byUser.get(id));
+      const absent = userIds.filter((id) => existingIds.has(id) && !byUser.get(id));
+      if (toCreate.length) {
+        await tx.teacherParticipation.createMany({ data: toCreate.map((userId) => ({ activityId, userId, attended: byUser.get(userId)! })) });
+      }
+      if (present.length) await tx.teacherParticipation.updateMany({ where: { activityId, userId: { in: present } }, data: { attended: true } });
+      if (absent.length) await tx.teacherParticipation.updateMany({ where: { activityId, userId: { in: absent } }, data: { attended: false } });
+
+      const presentCount = await tx.teacherParticipation.count({ where: { activityId, attended: true } });
+      return { saved: userIds.length, created: toCreate.length, presentCount };
+    });
+
+    return NextResponse.json({ success: true, ...result });
   } catch (error) {
     return handleApiError(error);
   }

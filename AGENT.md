@@ -63,8 +63,9 @@ language are military**. Do not confuse them.
 ```
 app/
   api/                        # All backend route handlers (REST-ish)
-    activities/               # Activities CRUD + [id]/participation (teen attendance),
-                               # [id]/teacher-participation (general/teacher attendance, S12 A1)
+    activities/               # Activities CRUD + [id]/participation (teen attendance: GET register,
+                               # PATCH one mark, PUT bulk marks — S16), [id]/teacher-participation
+                               # (general/teacher attendance, S12 A1; PUT bulk added S16)
     analytics/                # attendance (+/dropoff, byType), offerings (trend/service/type/
                                # perAttendee), growth (+statusSnapshot), groups (+teachingRates,
                                # S12 C6), demographics, new-converts — all base-scoped (§9)
@@ -136,7 +137,10 @@ See `prisma/schema.prisma` for the source of truth. Key points:
 - **Activity**: `type` (free string — options now sourced from `RefData` category `activity_type`,
   S7, see below), `date`, `isCrossBase`, optional Base, connected Groups, teen attendance + teacher
   attendance, soft-delete via `deletedAt` (no edit/delete UI yet).
-- **ActivityParticipation**: unique `(activityId, teenId)`, `attended` bool, notes.
+- **ActivityParticipation**: unique `(activityId, teenId)`, `attended` bool, notes. An activity with
+  **no rows at all is "Not recorded"** (S16 #13) — shown as such on the activities list
+  (`markedCount` from `GET /api/activities`), the activity stats card and the register, never as
+  "Absent N" / "0 present".
 - **TeacherParticipation**: unique `(activityId, userId)`, `attended`, role, notes. Write path added
   S12 (A1) — `app/api/activities/[id]/teacher-participation/route.ts` (GET/PATCH), mirroring the teen
   participation route; UI is the "Generals" section on `/dashboard/activities/[id]`.
@@ -454,12 +458,34 @@ same `lib/` functions, so there's one source of truth for each query.
   always scoped to their own base — a missing `baseId` query param defaults to
   `session.user.baseId` rather than falling through to an all-bases aggregate. SUPERADMIN keeps the
   all-bases view when `baseId` is omitted. Apply the same default in any new analytics route.
+- **Attendance register (S16)** — `lib/participation.ts` is the single rule for who is on an
+  activity's register (`registerTeenWhere`) and which *new* marks are accepted (`newMarkProblem`):
+  not deleted; on the roster **on the activity date** (status not LEFT/GRADUATED, or
+  `graduatedAt` / `leftAt` > date — a teen who left after a past activity still appears on it);
+  in scope (its platoons/squads, else its base, else everyone); OR already marked for it. Existing
+  rows can always be corrected. Late joiners: `GET .../participation?candidates=<name>` lists
+  same-base (read-scoped via `baseReadWhere`) on-roster teens not on the register; they can be
+  marked as **visitors** at a platoon/squad activity (`visitor: true` in the GET), but a teen from
+  another base is still rejected. Visitors count in `attended`, not in expected/turnout.
+  (Owner confirmed this rule on 2026-11-29 — keep it.)
+  `PUT .../participation` `{ marks: [{ teenId, attended }] }` (max 1000, zod
+  `bulkParticipationSchema`) and `PUT .../teacher-participation` `{ marks: [{ userId, attended }] }`
+  save a whole batch in one transaction, same `assertBaseAccess` as PATCH, all-or-nothing with
+  `fieldErrors[id]` for rejected marks. PATCH stays for compatibility.
+  UI: `components/activities/AttendanceRegister.tsx` (Teens / Generals tabs; sticky count +
+  progress bar, search, All/Present/Absent/platoon chips, whole-row toggles, "Mark all present" /
+  "Clear all" behind a `Modal` confirm, debounced bulk save with Saving…/Saved, failed saves stay
+  dirty and retry with backoff, "Add a teen not on this list"). Read-only for another base's
+  activity. Entry points: "Take attendance" on each activities-list row and
+  `components/activities/TakeAttendancePrompt.tsx` on the dashboard (this week's markable
+  activities with no rows; `GET /api/activities?from=&to=` date window, `to` inclusive).
 - **Attendance-taking list included soft-deleted/LEFT teens (fixed S10)** —
   `app/api/activities/[id]/participation/route.ts` GET's `teenWhere` never filtered `deletedAt`/
   `status`; a soft-deleted or LEFT teen could still be marked present. All three branches
   (cross-base/group/base) now merge in `{ deletedAt: null, status: { not: "LEFT" } }`. This only
   affects the **live** list — historical participation/analytics counts for already-deleted teens are
-  intentionally left untouched (see next bullet).
+  intentionally left untouched (see next bullet). **(S16: the filter now lives in
+  `lib/participation.ts`, see the bullet above.)**
 - **New-vs-returning attendance ignored `baseId` for prior attendance (fixed S10)** —
   `lib/analytics.ts`'s `getAttendanceTrend` scoped `activities` by `baseId` but `priorAttended` looked
   across all bases, so a teen who attended at another base was wrongly counted "returning". Now
@@ -517,8 +543,18 @@ same `lib/` functions, so there's one source of truth for each query.
   / `inclusiveEnd` (`lib/validation/analytics.ts`) push `to` to the next midnight because every query
   uses `lt: to`. Before this, anything on the end date (e.g. today) was silently excluded.
 - **Attendance "expected" denominator** (`lib/analytics.ts`, `isExpected`): a base activity expects
-  that base's ACTIVE teens; an activity tied to platoons/squads expects only their members; a
-  cross-base one expects everyone. Activities with **no participation rows at all** are "not
+  that base's teens; an activity tied to platoons/squads expects only their members; a
+  cross-base one expects everyone. **(S16, review #2)** "Teens" is decided **per activity date**,
+  not by today's status: `loadRoster` loads every non-deleted, non-INACTIVE teen with
+  `joinedAt = dateJoined ?? createdAt` and `offAt = graduatedAt / leftAt` (a GRADUATED/LEFT teen
+  with no date = already gone, same as `memberAtWhere`), and `onRosterAt` requires
+  `joinedAt <= activity.date` and `offAt > activity.date`. So a November joiner is not expected
+  at June services, and a teen who left/graduated in October still counts at September ones.
+  INACTIVE teens stay out of the analytics roster (no history). Trend, drop-off, engagement and
+  group breakdown share this roster; **engagement buckets and "Needs follow-up" only report on
+  teens ACTIVE today** (their per-teen share is still over the activities they were expected at
+  on those dates). Regression check: `scripts/check-attendance-expected.js` compares the API's
+  expected/turnout per activity with an independent SQL count (run against a dev DB only). Activities with **no participation rows at all** are "not
   recorded" and excluded from turnout, engagement and drop-off (not counted as 0%).
 - **Platoon/squad filters** (`platoonIds`, `squadIds`, comma-separated): platoons OR'd, squads OR'd,
   the two dimensions AND'd (`teenGroupWhere`). On the attendance trend they also restrict activities
@@ -528,6 +564,10 @@ same `lib/` functions, so there's one source of truth for each query.
 - **Drop-off / "Needs follow-up"**: active teen who has attended before (180-day lookback) and missed
   their last 3+ recorded, expected activities in a row, with the latest miss inside the period.
 - **Engagement** (`GET /api/analytics/engagement`) replaced the dashboard's status donut.
+- **All-bases attendance chart (S16 #22)**: trend points carry `baseId`/`baseName`; when the
+  recorded points span more than one base, `DashboardCharts` draws one "present" bar + one
+  turnout line per base on a shared date axis (same-day activities of a base summed, turnout
+  weighted by expected) instead of one mixed series with duplicate date labels.
 - **Activities can target several platoons and squads** (`platoonIds[]` + `squadIds[]`; legacy
   `platoonId` still accepted). No schema change — `Activity.groups` was already many-to-many.
 - **Report history**: `GET /api/reports/monthly` with no month/year lists reports (superadmin may omit

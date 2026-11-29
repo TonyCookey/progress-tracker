@@ -5,6 +5,7 @@ import { getDashboardSummary } from "@/lib/dashboard";
 import { requirePageSession } from "@/lib/auth";
 import { readScope, listBaseId } from "@/lib/access";
 import DashboardCharts from "@/components/dashboard/DashboardCharts";
+import TakeAttendancePrompt from "@/components/activities/TakeAttendancePrompt";
 import PageHeader from "@/components/ui/PageHeader";
 import Card from "@/components/ui/Card";
 
@@ -54,6 +55,8 @@ export default async function DashboardPage() {
             </Link>
           ))}
         </div>
+
+        <TakeAttendancePrompt />
 
         {bases.length > 0 && (
           <div className="mt-8">
