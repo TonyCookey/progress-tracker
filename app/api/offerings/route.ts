@@ -5,6 +5,7 @@ import { createOfferingSchema } from "@/lib/validation/offering";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
 import { readScope, listBaseId, allowArchived } from "@/lib/access";
+import { resolveOfferingWrite, offeringActivitySelect } from "@/lib/offerings";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
@@ -37,6 +38,8 @@ export async function GET(req: Request) {
         ? { date: { ...(from ? { gte: from } : {}), ...(to ? { lt: new Date(to.getTime() + 24 * 60 * 60 * 1000) } : {}) } }
         : {};
     const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
+    // S17: ?activityId= lists one activity's offerings (base scope above still applies).
+    const activityId = searchParams.get("activityId") || undefined;
 
     const skip = (page - 1) * limit;
 
@@ -47,6 +50,7 @@ export async function GET(req: Request) {
       },
       baseId: baseId === "cross-base" ? null : baseId ? baseId : undefined,
       type,
+      activityId,
       ...dateFilter,
       ...notDeleted(includeArchived),
     };
@@ -54,7 +58,7 @@ export async function GET(req: Request) {
     const [offerings, total, sum] = await Promise.all([
       prisma.offering.findMany({
         where,
-        include: { base: true },
+        include: { base: true, activity: offeringActivitySelect },
         skip,
         take: limit,
         orderBy: { date: "desc" },
@@ -73,24 +77,12 @@ export async function POST(req: Request) {
     const session = await requireSession();
     const body = parseOrThrow(createOfferingSchema, await req.json());
 
-    const isCrossBase = body.baseId === "cross-base" ? true : (body.isCrossBase ?? false);
-    const baseId = isCrossBase ? null : body.baseId;
+    // Defaults service/date/base from a linked activity and checks it is in the same base.
+    const data = await resolveOfferingWrite(body);
 
-    assertBaseAccess(session, isCrossBase ? null : baseId);
+    assertBaseAccess(session, data.isCrossBase ? null : data.baseId);
 
-    const { service, amount, date, notes, type } = body;
-
-    const offering = await prisma.offering.create({
-      data: {
-        service,
-        amount,
-        date,
-        notes,
-        type,
-        baseId,
-        isCrossBase,
-      },
-    });
+    const offering = await prisma.offering.create({ data });
 
     return NextResponse.json(offering);
   } catch (error) {

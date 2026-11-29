@@ -68,7 +68,13 @@ export async function GET(req: NextRequest) {
     const scope = await readScope(session);
 
     const { searchParams } = new URL(req.url);
+    // "cross-base" = base-less activities only (S17 offering form's activity picker).
     const baseId = searchParams.get("baseId");
+    const baseFilter = baseId === "cross-base" ? { baseId: null } : baseId ? { baseId } : {};
+    // S17 picker: optional name search + result cap (default: no cap, as before).
+    const search = searchParams.get("search")?.trim();
+    const limitParam = parseInt(searchParams.get("limit") ?? "");
+    const take = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 100) : undefined;
     const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
 
     // Optional date window (S16, dashboard "Take attendance" prompt): ?from=YYYY-MM-DD&to=YYYY-MM-DD, `to` inclusive.
@@ -80,7 +86,8 @@ export async function GET(req: NextRequest) {
       // Restricted callers: own base + cross-base (base-less) activities.
       where: {
         ...sharedBaseReadWhere(scope),
-        ...(baseId ? { baseId } : {}),
+        ...baseFilter,
+        ...(search ? { name: { contains: search, mode: "insensitive" as const } } : {}),
         ...notDeleted(includeArchived),
         ...(from || to ? { date: { ...(from ? { gte: from } : {}), ...(to ? { lt: to } : {}) } } : {}),
       },
@@ -92,6 +99,7 @@ export async function GET(req: NextRequest) {
       orderBy: {
         date: "desc",
       },
+      take,
     });
 
     // markedCount = participation rows of any kind (present or absent). 0 = attendance

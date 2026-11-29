@@ -5,6 +5,7 @@ import { updateOfferingSchema } from "@/lib/validation/offering";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
 import { readScope, assertBaseRead, allowArchived } from "@/lib/access";
+import { resolveOfferingWrite, offeringActivitySelect } from "@/lib/offerings";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
@@ -18,7 +19,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
 
     const offering = await prisma.offering.findFirst({
       where: { id: params.id, ...notDeleted(includeArchived) },
-      include: { base: true },
+      include: { base: true, activity: offeringActivitySelect },
     });
 
     if (!offering) return NextResponse.json({ error: "Offering not found" }, { status: 404 });
@@ -38,17 +39,16 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
     const existingOffering = await prisma.offering.findUnique({ where: { id: params.id } });
     if (!existingOffering) return NextResponse.json({ error: "Offering not found" }, { status: 404 });
 
-    const isCrossBase = body.baseId === "cross-base" ? true : (body.isCrossBase ?? false);
-    const baseId = isCrossBase ? null : body.baseId;
-
     assertBaseAccess(session, existingOffering.baseId);
-    assertBaseAccess(session, isCrossBase ? null : baseId);
 
-    const { service, amount, date, notes, type } = body;
+    // activityId omitted = keep the current link (re-checked against the new base);
+    // null/"" = unlink. Same-base rule + defaults live in lib/offerings.ts.
+    const data = await resolveOfferingWrite(body, existingOffering);
+    assertBaseAccess(session, data.isCrossBase ? null : data.baseId);
 
     const updatedOffering = await prisma.offering.update({
       where: { id: params.id },
-      data: { service, amount, date, notes, type, baseId, isCrossBase },
+      data,
     });
 
     return NextResponse.json(updatedOffering);

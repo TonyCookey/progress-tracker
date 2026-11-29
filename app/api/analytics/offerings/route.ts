@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireSession, handleApiError } from "@/lib/auth";
 import { readScope, analyticsBaseId } from "@/lib/access";
-import { getOfferingsTrend, getOfferingsTrendByBase, getOfferingsByService, getOfferingsByType, getOfferingPerAttendee } from "@/lib/analytics";
+import { getOfferingsTrend, getOfferingsTrendByBase, getOfferingsByService, getOfferingsByType, getOfferingPerAttendee, getOfferingsMonthChange } from "@/lib/analytics";
 import { offeringsQuerySchema, resolveDateRange } from "@/lib/validation/analytics";
 import { parseOrThrow } from "@/lib/validation/parse";
 
@@ -32,6 +32,11 @@ export async function GET(req: Request) {
     if (query.by === "perAttendee") {
       const perAttendee = await getOfferingPerAttendee({ baseId, from, to });
       return NextResponse.json({ perAttendee });
+    }
+
+    if (query.by === "change") {
+      const change = await getOfferingsMonthChange({ baseId, from, to });
+      return NextResponse.json({ change });
     }
 
     const trend = await getOfferingsTrend({ baseId, from, to });

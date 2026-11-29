@@ -38,7 +38,7 @@ export function resolveDateRange(input: { from?: Date; to?: Date }) {
 }
 
 export const offeringsQuerySchema = dateRangeSchema.extend({
-  by: z.enum(["month", "service", "type", "perAttendee"]).optional(),
+  by: z.enum(["month", "service", "type", "perAttendee", "change"]).optional(),
   groupByBase: z
     .string()
     .optional()

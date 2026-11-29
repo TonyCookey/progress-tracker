@@ -11,6 +11,7 @@ import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
 import { TableContainer, Table, TableHead, TableHeaderCell, TableRow, TableCell } from "@/components/ui/Table";
 import Pagination from "@/components/ui/Pagination";
+import Modal from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 
 export default function OfferingsTable() {
@@ -31,6 +32,8 @@ export default function OfferingsTable() {
   const [to, setTo] = useState("");
   const [bases, setBases] = useState([]);
   const [offeringTypes, setOfferingTypes] = useState<{ key: string; label: string }[]>([]);
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; service: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (isSuperAdmin) {
@@ -63,17 +66,35 @@ export default function OfferingsTable() {
     setPage(1);
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this offering?")) return;
-    const res = await fetch(`/api/offerings/${id}`, { method: "DELETE" });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      toast.error(data.error || "Failed to delete offering");
-      return;
+  const handleDelete = async () => {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/offerings/${pendingDelete.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast.error(data.error || "Failed to delete offering");
+        return;
+      }
+      setPendingDelete(null);
+      toast.success("Offering deleted successfully");
+      fetchData();
+    } catch {
+      toast.error("Failed to delete offering");
+    } finally {
+      setDeleting(false);
     }
-    toast.success("Offering deleted successfully");
-    fetchData();
   };
+
+  // S17: linked activity name as a link to its page; "-" when not linked.
+  const activityLink = (off: any) =>
+    off.activity ? (
+      <Link href={`/dashboard/activities/${off.activity.id}`} className="text-accent-600 hover:underline">
+        {off.activity.name}
+      </Link>
+    ) : (
+      <span className="text-neutral-400">-</span>
+    );
 
   const totalPages = Math.ceil(total / limit);
 
@@ -132,6 +153,7 @@ export default function OfferingsTable() {
               <TableHead>
                 <tr>
                   <TableHeaderCell>Service</TableHeaderCell>
+                  <TableHeaderCell>Activity</TableHeaderCell>
                   <TableHeaderCell>Amount</TableHeaderCell>
                   <TableHeaderCell>Date</TableHeaderCell>
                   <TableHeaderCell>Base</TableHeaderCell>
@@ -143,6 +165,7 @@ export default function OfferingsTable() {
                 {offerings.map((off: any) => (
                   <TableRow key={off.id}>
                     <TableCell className="font-medium">{off.service}</TableCell>
+                    <TableCell>{activityLink(off)}</TableCell>
                     <TableCell className="font-bold text-success-700">{formatMoney(Number(off.amount))}</TableCell>
                     <TableCell>{formatDate(off.date)}</TableCell>
                     <TableCell>{off.base?.name ?? "-"}</TableCell>
@@ -152,7 +175,7 @@ export default function OfferingsTable() {
                         <Link href={`/dashboard/offerings/${off.id}/edit`} className="text-accent-600 hover:underline">
                           Edit
                         </Link>
-                        <button onClick={() => handleDelete(off.id)} className="text-danger-500 hover:underline">
+                        <button onClick={() => setPendingDelete({ id: off.id, service: off.service })} className="text-danger-500 hover:underline">
                           Delete
                         </button>
                       </TableCell>
@@ -181,13 +204,16 @@ export default function OfferingsTable() {
                 <div>
                   <span className="font-semibold">Type:</span> {off.type === "Online" ? "Transfer" : off.type ?? "-"}
                 </div>
+                <div>
+                  <span className="font-semibold">Activity:</span> {activityLink(off)}
+                </div>
               </div>
               {canEditOffering && (
                 <div className="flex gap-4 text-sm">
                   <Link href={`/dashboard/offerings/${off.id}/edit`} className="text-accent-600 hover:underline">
                     Edit
                   </Link>
-                  <button onClick={() => handleDelete(off.id)} className="text-danger-500 hover:underline">
+                  <button onClick={() => setPendingDelete({ id: off.id, service: off.service })} className="text-danger-500 hover:underline">
                     Delete
                   </button>
                 </div>
@@ -198,6 +224,20 @@ export default function OfferingsTable() {
       </div>
 
       <Pagination page={page} totalPages={totalPages} onChange={setPage} />
+
+      <Modal isOpen={!!pendingDelete} onClose={() => setPendingDelete(null)} title="Delete this offering?" size="sm">
+        <p className="text-sm text-neutral-600">
+          {pendingDelete?.service ? `“${pendingDelete.service}” ` : ""}will be archived and left out of totals, analytics and reports.
+        </p>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setPendingDelete(null)}>
+            Cancel
+          </Button>
+          <Button variant="danger" onClick={handleDelete} isLoading={deleting}>
+            Delete
+          </Button>
+        </div>
+      </Modal>
     </div>
   );
 }

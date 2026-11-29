@@ -67,7 +67,7 @@ app/
                                # PATCH one mark, PUT bulk marks — S16), [id]/teacher-participation
                                # (general/teacher attendance, S12 A1; PUT bulk added S16)
     analytics/                # attendance (+/dropoff, byType), offerings (trend/service/type/
-                               # perAttendee), growth (+statusSnapshot), groups (+teachingRates,
+                               # perAttendee/change — S17), growth (+statusSnapshot), groups (+teachingRates,
                                # S12 C6), demographics, new-converts — all base-scoped (§9)
     auth/[...nextauth]/       # NextAuth handler (authOptions is INLINE here — see §8)
     auth/register/            # Leader (User) registration
@@ -82,7 +82,7 @@ app/
                                # upload-url/save-image (self-or-SUPERADMIN photo upload, S14)
     groups/                   # Group CRUD (GET/POST only; [id] is GET-only)
     lieutenants/              # Teen CRUD + image upload (upload-url/save-image/get-image-url)
-    offerings/                # Offering list/create (no edit/delete)
+    offerings/                # Offering list/create, [id] GET/PUT/DELETE; optional activityId link (S17)
     platoons/                 # Platoon helpers
     users/                    # User list
     new-converts/             # NewConvert CRUD (S3)
@@ -136,7 +136,10 @@ See `prisma/schema.prisma` for the source of truth. Key points:
   soft-delete via `deletedAt`. Deleting a group with active (non-deleted) teens is blocked (409).
 - **Activity**: `type` (free string — options now sourced from `RefData` category `activity_type`,
   S7, see below), `date`, `isCrossBase`, optional Base, connected Groups, teen attendance + teacher
-  attendance, soft-delete via `deletedAt` (no edit/delete UI yet).
+  attendance, `offerings` (S17, see Offering), soft-delete via `deletedAt`.
+  `GET /api/activities/[id]` returns its non-deleted `offerings` + `offeringsTotal`;
+  `GET /api/activities` also takes `?search=` (name), `?limit=` (≤100) and `?baseId=cross-base`
+  (base-less only) for the offering form's activity picker.
 - **ActivityParticipation**: unique `(activityId, teenId)`, `attended` bool, notes. An activity with
   **no rows at all is "Not recorded"** (S16 #13) — shown as such on the activities list
   (`markedCount` from `GET /api/activities`), the activity stats card and the register, never as
@@ -149,6 +152,23 @@ See `prisma/schema.prisma` for the source of truth. Key points:
   soft-delete via `deletedAt`. **Canonical `type` values are the literal strings `"Cash"` and
   `"Online"`** — `"Online"` is the transfer/online type (UI label is "Transfer", but the stored
   value stays `"Online"` to avoid orphaning existing data).
+  **`activityId`** (S17, nullable, FK → Activity `ON DELETE SET NULL`, indexed; migration
+  `20261130120000_link_offerings_to_activities`, additive): the activity the offering was given
+  at. One activity can have **several** offerings (Cash + Transfer); month-start batched transfers
+  stay **unlinked**. `service` is kept and is still what reports/by-service analytics group on.
+  Rules live in `lib/offerings.ts` (`resolveOfferingWrite`, used by POST and PUT): the linked
+  activity must be in the **same base** (base offering ↔ that base's activity, cross-base ↔
+  cross-base activity only), else 400 `fieldErrors.activityId`; a new link must be to a
+  non-deleted activity; `service`/`date`/base default from the activity when omitted. On PUT,
+  `activityId` omitted = keep the current link (re-checked against the new base), `null`/`""` =
+  unlink. Writes still go through `assertBaseAccess`; list/detail GETs include
+  `activity { id, name, date, type, baseId, isCrossBase }`, the list takes `?activityId=`. The
+  migration backfill linked an offering only when exactly ONE non-deleted activity matched: same
+  base (or both explicitly `isCrossBase` with no base), same UTC day, and `lower(trim(service))` =
+  the activity's name or type; ambiguous/no-match rows stay null.
+  UI: "Offerings" card + **Record offering** modal on `/dashboard/activities/[id]`
+  (`RecordOfferingForm activity={…}` — only amount/type/notes are asked), optional searchable
+  Activity picker on the offering create/edit form, Activity column (link) on the offerings list.
 - **NewConvert** (added S3): `name`, `gender?`, `phone?`, `dateOfBirth?`, optional Base
   (`isCrossBase` flag, same convention as Activity/Offering), `date` (when they came/converted),
   `activityId?`, `invitedBy?`, `followedUp`/`becameTeen` bools, `teenId?` (once converted to a
@@ -564,6 +584,19 @@ same `lib/` functions, so there's one source of truth for each query.
 - **Drop-off / "Needs follow-up"**: active teen who has attended before (180-day lookback) and missed
   their last 3+ recorded, expected activities in a row, with the latest miss inside the period.
 - **Engagement** (`GET /api/analytics/engagement`) replaced the dashboard's status donut.
+- **Offerings KPIs (S17, review #15)** — `components/offerings/OfferingsAnalytics.tsx`:
+  - **Offering per Sunday attendee** (`by=perAttendee`, `getOfferingPerAttendee`): numerator =
+    offerings given **at Sunday Services only** — those linked to a non-deleted `Sunday Service`
+    activity (bucketed by the activity's month), plus a fallback for unlinked rows: same base
+    (cross ↔ cross), same UTC day as a Sunday Service and `service` equal (trim, case-insensitive)
+    to that activity's name or "Sunday Service". Transfers, other services and cross-base
+    offerings are no longer in it. Denominator unchanged (teens present at that month's Sunday
+    Services). Points carry `total` (= `linked` + `matchedByDate`).
+  - **Change vs previous month** (`by=change`, `getOfferingsMonthChange`): the latest month in the
+    range up to the range end vs the **same day span** of the previous month (1–29 Nov vs 1–29 Oct,
+    clamped to the shorter month); a whole month is compared with the whole previous month. The tile
+    reads "Month to date vs same days last month" when partial and shows both windows.
+  - Totals (trend / by service / by type / by base) and the monthly report are untouched by S17.
 - **All-bases attendance chart (S16 #22)**: trend points carry `baseId`/`baseName`; when the
   recorded points span more than one base, `DashboardCharts` draws one "present" bar + one
   turnout line per base on a shared date axis (same-day activities of a base summed, turnout

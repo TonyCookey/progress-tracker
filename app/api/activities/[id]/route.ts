@@ -19,7 +19,17 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
 
     const activity = await prisma.activity.findFirst({
       where: { id: params.id, ...notDeleted(includeArchived) },
-      include: { base: true, groups: true },
+      include: {
+        base: true,
+        groups: true,
+        // S17: what was given at this activity. A linked offering is always in the
+        // activity's own base (lib/offerings.ts), so the activity's read check covers it.
+        offerings: {
+          where: notDeleted(false),
+          select: { id: true, amount: true, type: true, date: true, service: true, notes: true },
+          orderBy: { createdAt: "asc" },
+        },
+      },
     });
 
     if (!activity) {
@@ -27,7 +37,8 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     }
     assertBaseRead(scope, activity.isCrossBase ? null : activity.baseId, { allowNullBase: true });
 
-    return NextResponse.json(activity);
+    const offeringsTotal = activity.offerings.reduce((sum, o) => sum + Number(o.amount), 0);
+    return NextResponse.json({ ...activity, offeringsTotal });
   } catch (error) {
     return handleApiError(error);
   }

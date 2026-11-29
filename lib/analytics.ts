@@ -135,45 +135,146 @@ export async function getOfferingsByType({ baseId, from, to }: DateRange): Promi
     .sort((a, b) => b.total - a.total);
 }
 
-export type OfferingPerAttendeePoint = { month: string; total: number; sundayAttendance: number; perAttendee: number | null };
+export type OfferingPerAttendeePoint = {
+  month: string;
+  /** Offerings given at that month's Sunday Services (linked + date-matched, below). */
+  total: number;
+  /** …of which linked to a Sunday Service activity (Offering.activityId, S17). */
+  linked: number;
+  /** …of which unlinked but date-matched to a Sunday Service (legacy / ambiguous rows). */
+  matchedByDate: number;
+  sundayAttendance: number;
+  perAttendee: number | null;
+};
 
-// total offerings / Sunday-service attendance per month - "Sunday Service" is the
-// canonical Activity.type used for weekly attendance (lib/reports/monthly.ts).
-// Months with zero attendance get a null point, not a division by zero.
+const norm = (v: string | null | undefined) => (v ?? "").trim().toLowerCase();
+const utcDay = (d: Date) => d.toISOString().slice(0, 10);
+
+// Offering per Sunday attendee (S17, review #15). Numerator = only offerings given AT
+// Sunday Services - not transfers or other services:
+//   1. offerings linked (Offering.activityId) to a non-deleted "Sunday Service" activity,
+//      bucketed by the activity's month (the month whose attendance they're divided by);
+//   2. fallback for unlinked rows (pre-S17 rows the backfill left null, or recorded without
+//      a link): same base (cross-base ↔ cross-base), same UTC day as a Sunday Service
+//      activity, and service equal (case-insensitive, trimmed) to that activity's name or
+//      "Sunday Service" - the same rule the S17 backfill uses, minus the uniqueness check
+//      (it only needs to know the money was given at *a* Sunday Service that day).
+// Denominator = teens present at that month's Sunday Services ("Sunday Service" is the
+// canonical Activity.type, see lib/reports/monthly.ts). Zero attendance → null point.
 export async function getOfferingPerAttendee({ baseId, from, to }: DateRange): Promise<OfferingPerAttendeePoint[]> {
-  const [offerings, activities] = await Promise.all([
-    prisma.offering.findMany({
-      where: { baseId: baseId ?? undefined, date: { gte: from, lt: to }, ...notDeleted(false) },
-      select: { amount: true, type: true, date: true },
-    }),
+  const SUNDAY = "Sunday Service";
+  const [activities, unlinked] = await Promise.all([
     prisma.activity.findMany({
-      where: { baseId: baseId ?? undefined, type: "Sunday Service", date: { gte: from, lt: to }, ...notDeleted(false) },
-      include: { teenParticipation: { where: { attended: true }, select: { id: true } } },
+      where: { baseId: baseId ?? undefined, type: SUNDAY, date: { gte: from, lt: to }, ...notDeleted(false) },
+      select: {
+        name: true,
+        date: true,
+        baseId: true,
+        isCrossBase: true,
+        teenParticipation: { where: { attended: true }, select: { id: true } },
+        offerings: { where: notDeleted(false), select: { amount: true } },
+      },
+    }),
+    prisma.offering.findMany({
+      where: { baseId: baseId ?? undefined, activityId: null, date: { gte: from, lt: to }, ...notDeleted(false) },
+      select: { amount: true, date: true, baseId: true, isCrossBase: true, service: true },
     }),
   ]);
 
-  const totalByMonth = new Map<string, number>();
-  for (const o of offerings) {
-    const key = monthKey(o.date);
-    totalByMonth.set(key, (totalByMonth.get(key) ?? 0) + Number(o.amount));
-  }
-
+  const linkedByMonth = new Map<string, number>();
   const attendanceByMonth = new Map<string, number>();
+  // "<base or cross>|<UTC day>" → service names that count as "this Sunday Service".
+  const sundayNames = new Map<string, Set<string>>();
+  const baseKey = (r: { baseId: string | null; isCrossBase: boolean }) => (r.isCrossBase || !r.baseId ? "cross" : r.baseId);
   for (const a of activities) {
     const key = monthKey(a.date);
     attendanceByMonth.set(key, (attendanceByMonth.get(key) ?? 0) + a.teenParticipation.length);
+    const given = a.offerings.reduce((sum, o) => sum + Number(o.amount), 0);
+    linkedByMonth.set(key, (linkedByMonth.get(key) ?? 0) + given);
+    const dayKey = `${baseKey(a)}|${utcDay(a.date)}`;
+    if (!sundayNames.has(dayKey)) sundayNames.set(dayKey, new Set([norm(SUNDAY)]));
+    sundayNames.get(dayKey)!.add(norm(a.name));
+  }
+
+  const matchedByMonth = new Map<string, number>();
+  for (const o of unlinked) {
+    const names = sundayNames.get(`${baseKey(o)}|${utcDay(o.date)}`);
+    if (!names || !names.has(norm(o.service))) continue;
+    const key = monthKey(o.date);
+    matchedByMonth.set(key, (matchedByMonth.get(key) ?? 0) + Number(o.amount));
   }
 
   return enumerateMonths(from, to).map((month) => {
-    const total = totalByMonth.get(month) ?? 0;
+    const linked = linkedByMonth.get(month) ?? 0;
+    const matchedByDate = matchedByMonth.get(month) ?? 0;
+    const total = linked + matchedByDate;
     const sundayAttendance = attendanceByMonth.get(month) ?? 0;
     return {
       month,
       total,
+      linked,
+      matchedByDate,
       sundayAttendance,
       perAttendee: sundayAttendance > 0 ? Math.round((total / sundayAttendance) * 100) / 100 : null,
     };
   });
+}
+
+export type OfferingsChangeWindow = { from: string; to: string; total: number };
+export type OfferingsMonthChange = {
+  /** The latest month in range, up to the range end (month to date when partial). */
+  current: OfferingsChangeWindow;
+  /** The previous month over the SAME day span (full previous month when current is full). */
+  previous: OfferingsChangeWindow;
+  /** true when the current window is not a whole calendar month (e.g. month to date). */
+  partial: boolean;
+  /** % change, null when the previous window has no offerings. */
+  change: number | null;
+};
+
+// "Change vs previous month" KPI (S17, review #15). Previously the client compared the
+// last trend month - usually month-to-date - with a whole previous month, so it always
+// looked like a drop early in the month. Now the previous month is cut to the same day
+// span: e.g. 1–29 Nov vs 1–29 Oct; a whole month is compared with the whole previous month
+// (Mar vs all of Feb). Windows are UTC days, `to` exclusive like every analytics query.
+export async function getOfferingsMonthChange({ baseId, from, to }: DateRange): Promise<OfferingsMonthChange> {
+  const DAY = 24 * 60 * 60 * 1000;
+  const last = new Date(to.getTime() - 1);
+  const monthStart = new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth(), 1));
+  const nextMonthStart = new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth() + 1, 1));
+  const prevMonthStart = new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth() - 1, 1));
+
+  const curFrom = from > monthStart ? from : monthStart;
+  const curTo = to < nextMonthStart ? to : nextMonthStart;
+  const partial = curFrom > monthStart || curTo < nextMonthStart;
+
+  let prevFrom = prevMonthStart;
+  let prevTo = monthStart;
+  if (partial) {
+    // Same day offsets into the previous month, clamped to its end (31 Mar → 28 Feb).
+    const offFrom = Math.round((curFrom.getTime() - monthStart.getTime()) / DAY);
+    const offTo = Math.round((curTo.getTime() - monthStart.getTime()) / DAY);
+    prevFrom = new Date(Math.min(prevMonthStart.getTime() + offFrom * DAY, monthStart.getTime()));
+    prevTo = new Date(Math.min(prevMonthStart.getTime() + offTo * DAY, monthStart.getTime()));
+  }
+
+  const sum = async (gte: Date, lt: Date) => {
+    const r = await prisma.offering.aggregate({
+      where: { baseId: baseId ?? undefined, date: { gte, lt }, ...notDeleted(false) },
+      _sum: { amount: true },
+    });
+    return Number(r._sum.amount ?? 0);
+  };
+  const [curTotal, prevTotal] = await Promise.all([sum(curFrom, curTo), sum(prevFrom, prevTo)]);
+  // Inclusive last day for display.
+  const win = (a: Date, b: Date, total: number) => ({ from: utcDay(a), to: utcDay(new Date(Math.max(a.getTime(), b.getTime() - DAY))), total });
+
+  return {
+    current: win(curFrom, curTo, curTotal),
+    previous: win(prevFrom, prevTo, prevTotal),
+    partial,
+    change: prevTotal > 0 ? Math.round(((curTotal - prevTotal) / prevTotal) * 1000) / 10 : null,
+  };
 }
 
 // ---------------------------------------------------------------------------

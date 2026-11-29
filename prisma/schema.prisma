@@ -162,6 +162,7 @@ model Activity {
   groups               Group[]
   teenParticipation    ActivityParticipation[]
   teacherParticipation TeacherParticipation[]
+  offerings            Offering[]
   createdAt            DateTime                @default(now())
   updatedAt            DateTime                @updatedAt
   deletedAt            DateTime?
@@ -213,12 +214,17 @@ model Offering {
   service     String
   notes       String?
   type        String?
+  // S17: the activity this offering was given at (optional - month-start batched
+  // transfers and legacy rows have none). `service` is kept: reports and old rows use it.
+  activityId  String?
+  activity    Activity? @relation(fields: [activityId], references: [id])
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   deletedAt   DateTime?
 
   @@index([date])
   @@index([baseId])
+  @@index([activityId])
 }
 
 model NewConvert {
