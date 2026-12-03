@@ -1,5 +1,6 @@
 "use client";
 
+import { isManager } from "@/lib/roles";
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { ClipboardDocumentCheckIcon } from "@heroicons/react/24/outline";
@@ -22,7 +23,7 @@ function thisWeek() {
 }
 
 // Dashboard entry point (S16): this week's activities with no attendance recorded yet,
-// limited to ones the leader can actually mark (own base or cross-base; SUPERADMIN all).
+// limited to ones the leader can actually mark (own base or cross-base; SUPERADMIN all; leaders only receive their own groups' activities).
 export default function TakeAttendancePrompt() {
   const { data: session } = useSession();
   const user = session?.user;
@@ -34,7 +35,7 @@ export default function TakeAttendancePrompt() {
     fetch(`/api/activities?from=${week.from}&to=${week.to}`)
       .then((res) => (res.ok ? res.json() : []))
       .then((data: WeekActivity[]) => {
-        const markable = (a: WeekActivity) => user.role === "SUPERADMIN" || a.isCrossBase || a.baseId === user.baseId;
+        const markable = (a: WeekActivity) => user.role === "SUPERADMIN" || !isManager(user.role) || a.isCrossBase || a.baseId === user.baseId;
         setItems((Array.isArray(data) ? data : []).filter((a) => !a.markedCount && markable(a)).sort((a, b) => a.date.localeCompare(b.date)));
       })
       .catch(() => setItems([]));

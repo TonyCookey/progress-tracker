@@ -3,7 +3,7 @@ import { ArrowUpRightIcon } from "@heroicons/react/24/outline";
 import RequireAuth from "@/components/auth/RequireAuth";
 import { getDashboardSummary } from "@/lib/dashboard";
 import { requirePageSession } from "@/lib/auth";
-import { readScope, listBaseId } from "@/lib/access";
+import { readScope } from "@/lib/access";
 import DashboardCharts from "@/components/dashboard/DashboardCharts";
 import TakeAttendancePrompt from "@/components/activities/TakeAttendancePrompt";
 import PageHeader from "@/components/ui/PageHeader";
@@ -14,9 +14,7 @@ export const dynamic = "force-dynamic";
 export default async function DashboardPage() {
   const session = await requirePageSession();
   if (session.user.mustChangePassword) return null; // layout shows the change-password screen
-  // Same read rule as the APIs (lib/access.ts): own base unless cross-base reads are on.
-  const scopeBaseId = listBaseId(await readScope(session));
-  const { headline, roles, bases } = await getDashboardSummary(scopeBaseId);
+  const { headline, roles, bases } = await getDashboardSummary(await readScope(session));
 
   return (
     <RequireAuth>

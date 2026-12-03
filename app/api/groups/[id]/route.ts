@@ -1,7 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { onRosterWhere } from "@/lib/teens";
 import { NextResponse } from "next/server";
-import { requireSession, requireRole, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { requireSession, requireRole, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { updateGroupSchema } from "@/lib/validation/group";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
@@ -34,7 +35,8 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     });
 
     if (!group) return NextResponse.json("Group not found", { status: 404 });
-    assertBaseRead(scope, group.baseId);
+    if (!scope.groupIds) assertBaseRead(scope, group.baseId);
+    else if (!scope.groupIds.includes(group.id)) throw new ApiError(404, "Not found");
 
     // `leader` is a required to-one relation, so Prisma can't filter it out via
     // `include`'s `where` — null it out manually if that general was soft-deleted.
@@ -71,7 +73,7 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
   try {
     // Reassigning leadership/support is more consequential than a routine edit
     // (e.g. teen contact info), so gate it like offerings: SUPERADMIN or GENERAL only.
-    const session = await requireRole(["SUPERADMIN", "GENERAL"]);
+    const session = await requireRole(MANAGER_ROLES);
     const data = parseOrThrow(updateGroupSchema, await req.json());
 
     const existingGroup = await prisma.group.findUnique({ where: { id: params.id } });

@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { requireSession, handleApiError } from "@/lib/auth";
 import { createActivitySchema } from "@/lib/validation/activity";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
 import { assertGroupsInBase, assertGroupsExist } from "@/lib/validateBaseRefs";
-import { readScope, sharedBaseReadWhere, allowArchived } from "@/lib/access";
+import { readScope, activityReadWhere, allowArchived, assertActivityWrite } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
@@ -19,14 +19,9 @@ export async function POST(req: NextRequest) {
     const isCrossBase = body.baseId === "cross-base" ? true : body.isCrossBase;
     const baseId = isCrossBase ? null : body.baseId;
 
-    if (!isCrossBase) {
-      assertBaseAccess(session, baseId);
-    } else if (session.user.role !== "SUPERADMIN") {
-      assertBaseAccess(session, null);
-    }
-
     // An activity can be for several platoons and several squads at once.
     const groupIds = Array.from(new Set([...(platoonId ? [platoonId] : []), ...platoonIds, ...squadIds]));
+    await assertActivityWrite(session, { baseId: baseId ?? null, isCrossBase }, groupIds);
 
     // A base-scoped activity may only attach its own base's groups; a cross-base
     // activity may span groups from any base, so just check they exist.
@@ -83,9 +78,9 @@ export async function GET(req: NextRequest) {
     const to = toDay ? new Date(toDay.getTime() + 24 * 60 * 60 * 1000) : null;
 
     const found = await prisma.activity.findMany({
-      // Restricted callers: own base + cross-base (base-less) activities.
+      // Leaders: their groups' activities. Base Admins: own base + cross-base.
       where: {
-        ...sharedBaseReadWhere(scope),
+        ...activityReadWhere(scope),
         ...baseFilter,
         ...(search ? { name: { contains: search, mode: "insensitive" as const } } : {}),
         ...notDeleted(includeArchived),

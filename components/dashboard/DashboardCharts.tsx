@@ -1,5 +1,6 @@
 "use client";
 
+import { isManager } from "@/lib/roles";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
@@ -81,6 +82,7 @@ export default function DashboardCharts() {
   const user = session?.user;
   const isSuperAdmin = user?.role === "SUPERADMIN";
 
+  const seesOfferings = isManager(user?.role);
   const [bases, setBases] = useState<BaseOption[]>([]);
   const [filter, setFilter] = useState<AnalyticsFilterValue>(() => defaultFilter(""));
   const [loading, setLoading] = useState(false);
@@ -118,7 +120,7 @@ export default function DashboardCharts() {
     const json = (r: Response): Promise<any> => (r.ok ? r.json() : Promise.resolve({}));
     setLoading(true);
     Promise.all([
-      fetch(`/api/analytics/offerings?${offeringParams}`).then(json),
+      seesOfferings ? fetch(`/api/analytics/offerings?${offeringParams}`).then(json) : Promise.resolve({} as any),
       fetch(`/api/analytics/attendance?${attendanceParams}`).then(json),
       fetch(`/api/analytics/growth?${growthParams}`).then(json),
       fetch(`/api/analytics/engagement?${attendanceParams}`).then(json),
@@ -171,7 +173,7 @@ export default function DashboardCharts() {
           <h2 id="dashboard-insights" className="text-lg font-semibold text-neutral-900">
             Insights
           </h2>
-          <p className="text-sm text-neutral-500">Attendance, engagement, growth and giving for the selected period.</p>
+          <p className="text-sm text-neutral-500">Attendance, engagement and growth for the selected period.</p>
         </div>
         {loading && <span className="text-xs text-neutral-400 animate-pulse">Updating…</span>}
       </div>
@@ -283,24 +285,26 @@ export default function DashboardCharts() {
           )}
         </ChartCard>
 
-        <ChartCard
-          className={showBaseComparison ? "lg:col-span-2" : "lg:col-span-3"}
-          title="Offerings by month"
-          description={`Cash and transfer offerings recorded in the app. Total for the period: ${formatMoney(offeringsTotal)}.`}
-          actions={groupFiltered ? <Badge tone="neutral">Base-level only</Badge> : undefined}
-          footnote={groupFiltered ? "Offerings are recorded per base, not per platoon or squad, so the platoon/squad filters don't apply here." : undefined}
-        >
-          <StackedBarChart
-            title="Offerings by month, cash vs transfer"
-            labels={offeringsTrend.map((p) => formatMonthLabel(p.month))}
-            series={[
-              { name: "Cash", data: offeringsTrend.map((p) => p.cash) },
-              { name: "Transfer", data: offeringsTrend.map((p) => p.online) },
-              ...(hasOtherOfferings ? [{ name: "Other", data: otherOfferings }] : []),
-            ]}
-            formatValue={formatMoney}
-          />
-        </ChartCard>
+        {seesOfferings && (
+          <ChartCard
+            className={showBaseComparison ? "lg:col-span-2" : "lg:col-span-3"}
+            title="Offerings by month"
+            description={`Cash and transfer offerings recorded in the app. Total for the period: ${formatMoney(offeringsTotal)}.`}
+            actions={groupFiltered ? <Badge tone="neutral">Base-level only</Badge> : undefined}
+            footnote={groupFiltered ? "Offerings are recorded per base, not per platoon or squad, so the platoon/squad filters don't apply here." : undefined}
+          >
+            <StackedBarChart
+              title="Offerings by month, cash vs transfer"
+              labels={offeringsTrend.map((p) => formatMonthLabel(p.month))}
+              series={[
+                { name: "Cash", data: offeringsTrend.map((p) => p.cash) },
+                { name: "Transfer", data: offeringsTrend.map((p) => p.online) },
+                ...(hasOtherOfferings ? [{ name: "Other", data: otherOfferings }] : []),
+              ]}
+              formatValue={formatMoney}
+            />
+          </ChartCard>
+        )}
 
         {showBaseComparison && (
           <ChartCard title="Offerings by base" description="Total offerings per base for the selected period.">

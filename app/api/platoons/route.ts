@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { GroupType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getGroups } from "@/lib/groups";
-import { requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { requireRole, requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { createGroupSchema } from "@/lib/validation/group";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { assertUsersInBase } from "@/lib/validateBaseRefs";
@@ -27,7 +28,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
     const { name, baseId, type, leaderId } = parseOrThrow(createGroupSchema, await req.json());
     assertBaseAccess(session, baseId);
 

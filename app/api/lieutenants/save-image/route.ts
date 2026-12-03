@@ -3,7 +3,8 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { r2 } from "@/lib/r2";
-import { requireSession, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
+import { requireRole, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { parseOrThrow } from "@/lib/validation/parse";
 
 const saveImageSchema = z.object({
@@ -20,7 +21,7 @@ function isTeenImageKey(key: string, teenId: string) {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
     const { lieutenantId, key } = parseOrThrow(saveImageSchema, await req.json().catch(() => null));
 
     if (!isTeenImageKey(key, lieutenantId)) {
@@ -37,20 +38,21 @@ export async function POST(req: NextRequest) {
 
     assertBaseAccess(session, teen.baseId);
 
+    await prisma.teen.update({
+      where: { id: lieutenantId },
+      data: { imageKey: key },
+    });
+
     // delete old image if exists (only ever one of this teen's own keys)
     if (teen.imageKey && teen.imageKey !== key && teen.imageKey.startsWith(`lieutenant/${teen.id}/`)) {
+      // Best effort: a failed cleanup must not fail the new photo.
       await r2.send(
         new DeleteObjectCommand({
           Bucket: process.env.R2_BUCKET!,
           Key: teen.imageKey,
         }),
-      );
+      ).catch((error) => console.error("[save-image] Failed to delete old photo", error));
     }
-
-    await prisma.teen.update({
-      where: { id: lieutenantId },
-      data: { imageKey: key },
-    });
 
     return NextResponse.json({ success: true });
   } catch (error) {

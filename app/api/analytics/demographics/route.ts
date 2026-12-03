@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireSession, handleApiError } from "@/lib/auth";
-import { readScope, analyticsBaseId } from "@/lib/access";
+import { readScope, analyticsBaseId, leaderFilter } from "@/lib/access";
 import { getTeenDemographics } from "@/lib/analytics";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { dateRangeSchema } from "@/lib/validation/analytics";
@@ -15,9 +15,10 @@ export async function GET(req: Request) {
     const query = parseOrThrow(dateRangeSchema, Object.fromEntries(searchParams));
 
     // Cross-base read rule (lib/access.ts); missing baseId → own base for non-SUPERADMIN.
-    const baseId = analyticsBaseId(await readScope(session), query.baseId);
+    const scope = await readScope(session);
+    const baseId = analyticsBaseId(scope, query.baseId);
 
-    const result = await getTeenDemographics({ baseId, platoonIds: query.platoonIds, squadIds: query.squadIds });
+    const result = await getTeenDemographics({ baseId, platoonIds: query.platoonIds, squadIds: query.squadIds, ...leaderFilter(scope) });
     return NextResponse.json(result);
   } catch (error) {
     return handleApiError(error);

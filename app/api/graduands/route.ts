@@ -2,9 +2,10 @@ import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireSession, requireRole, handleApiError, ApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { graduateTeensSchema } from "@/lib/validation/graduation";
-import { readScope, listBaseId } from "@/lib/access";
+import { readScope, listBaseId, teenReadWhere } from "@/lib/access";
 
 export const dynamic = "force-dynamic";
 
@@ -14,14 +15,15 @@ export async function GET(req: Request) {
   try {
     const session = await requireSession();
     const { searchParams } = new URL(req.url);
-    const baseId = listBaseId(await readScope(session), searchParams.get("baseId"));
+    const access = await readScope(session);
+    const baseId = listBaseId(access, searchParams.get("baseId"));
     const yearParam = parseInt(searchParams.get("year") ?? "");
     const year = Number.isFinite(yearParam) ? yearParam : null;
     const search = (searchParams.get("search") ?? "").trim();
     const page = Math.max(1, parseInt(searchParams.get("page") ?? "1") || 1);
     const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") ?? "25") || 25));
 
-    const scope: Prisma.TeenWhereInput = { deletedAt: null, status: "GRADUATED", baseId };
+    const scope: Prisma.TeenWhereInput = { deletedAt: null, status: "GRADUATED", baseId, ...teenReadWhere(access) };
     const where: Prisma.TeenWhereInput = {
       ...scope,
       ...(year ? { graduatedAt: { gte: new Date(Date.UTC(year, 0, 1)), lt: new Date(Date.UTC(year + 1, 0, 1)) } } : {}),
@@ -68,7 +70,7 @@ export async function GET(req: Request) {
 // POST { teenIds, graduatedAt?, note? } -> graduates every listed on-roster teen.
 export async function POST(req: Request) {
   try {
-    const session = await requireRole(["SUPERADMIN", "GENERAL"]);
+    const session = await requireRole(MANAGER_ROLES);
     const { teenIds, graduatedAt, note } = parseOrThrow(graduateTeensSchema, await req.json());
 
     const teens = await prisma.teen.findMany({ where: { id: { in: teenIds }, deletedAt: null }, select: { id: true, baseId: true, status: true } });

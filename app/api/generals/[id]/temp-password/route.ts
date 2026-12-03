@@ -1,16 +1,8 @@
 import { NextResponse } from "next/server";
 import bcrypt from "bcrypt";
-import { randomInt } from "crypto";
+import { generateTempPassword } from "@/lib/tempPassword";
 import { prisma } from "@/lib/prisma";
 import { requireRole, handleApiError, ApiError } from "@/lib/auth";
-
-// Unambiguous characters only (no 0/O, 1/l/I) - this gets read out or typed from a phone.
-const ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789";
-
-function generateTempPassword() {
-  const chunk = () => Array.from({ length: 4 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
-  return `${chunk()}-${chunk()}-${chunk()}`;
-}
 
 // Sets a one-time temporary password and forces a change at next sign-in. The plain
 // password is returned once, to the superadmin, and never stored.

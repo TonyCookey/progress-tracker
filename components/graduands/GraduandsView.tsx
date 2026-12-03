@@ -1,5 +1,6 @@
 "use client";
 
+import { isManager } from "@/lib/roles";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
@@ -51,7 +52,7 @@ export default function GraduandsView() {
   const toast = useToast();
   const { data: session } = useSession();
   const isSuperAdmin = session?.user?.role === "SUPERADMIN";
-  const canManage = isSuperAdmin || session?.user?.role === "GENERAL";
+  const canManage = isManager(session?.user?.role);
 
   const [year, setYear] = useState<number | null>(null);
   const [baseId, setBaseId] = useState("");

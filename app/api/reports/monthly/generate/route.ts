@@ -3,6 +3,7 @@ import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { r2 } from "@/lib/r2";
 import { prisma } from "@/lib/prisma";
 import { requireRole, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { generateMonthlyReportSchema } from "@/lib/validation/monthlyReport";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { getMonthlyReport } from "@/lib/reports/monthly";
@@ -10,7 +11,7 @@ import { buildReportBuffer, isR2Configured, PPTX_CONTENT_TYPE, reportFileKey, re
 
 export async function POST(req: Request) {
   try {
-    const session = await requireRole(["SUPERADMIN", "GENERAL"]);
+    const session = await requireRole(MANAGER_ROLES);
     const { baseId, month, year } = parseOrThrow(generateMonthlyReportSchema, await req.json());
     assertBaseAccess(session, baseId);
 

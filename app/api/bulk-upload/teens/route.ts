@@ -3,11 +3,12 @@ import Papa from "papaparse";
 import { prisma } from "@/lib/prisma";
 import { normalizeGender } from "@/lib/normalizeGender";
 import { Prisma } from "@prisma/client";
-import { requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { requireRole, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 
 export async function POST(req: Request) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
 
     const formData = await req.formData();
     const file = formData.get("file") as File | null;

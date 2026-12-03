@@ -1,244 +1,208 @@
 "use client";
-import { useEffect, useState } from "react";
+
+import { isManager } from "@/lib/roles";
+import { useCallback, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
-import { EyeIcon, ArrowPathIcon, ArrowRightIcon } from "@heroicons/react/24/outline";
-import { calculateAge } from "@/lib/calculateAge";
 import { useRouter } from "next/navigation";
+import { ArrowUpTrayIcon, ArrowPathIcon } from "@heroicons/react/24/outline";
+import { formatAge } from "@/lib/calculateAge";
+import { useDebouncedValue } from "@/lib/hooks/useDebouncedValue";
 import PersonAvatar from "@/components/ui/PersonAvatar";
-import { Table, TableContainer, TableHead, TableHeaderCell, TableRow, TableCell } from "@/components/ui/Table";
-import Pagination from "@/components/ui/Pagination";
 import Avatar from "@/components/ui/Avatar";
-import Card from "@/components/ui/Card";
+import Badge, { BadgeTone } from "@/components/ui/Badge";
+import Pagination from "@/components/ui/Pagination";
+import DataTable, { DataColumn } from "@/components/ui/DataTable";
+import ListToolbar, { FilterSelect, ResultCount } from "@/components/ui/ListToolbar";
+import ActionMenu from "@/components/ui/ActionMenu";
+import CreateLieutenantModal from "./CreateLieutenantsModal";
 
 const STATUS_LABEL: Record<string, string> = { ACTIVE: "Active", INACTIVE: "Inactive", LEFT: "Left", GRADUATED: "Graduated" };
+const STATUS_TONE: Record<string, BadgeTone> = { ACTIVE: "success", INACTIVE: "warning", LEFT: "neutral", GRADUATED: "accent" };
 
-const filterClass =
-  "border border-neutral-300 rounded-lg px-3 py-2 w-full sm:w-auto text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-accent-400 focus:border-accent-500 transition-colors bg-white";
+type TeenRow = {
+  id: string;
+  name: string;
+  rank: string;
+  gender: string;
+  dateOfBirth: string | null;
+  imageKey?: string | null;
+  status: string;
+  base?: { name: string } | null;
+};
+
+const teenAvatar = (lt: TeenRow) =>
+  lt.imageKey ? (
+    <PersonAvatar subject="teen" id={lt.id} imageKey={lt.imageKey} alt={`${lt.name}'s profile`} size={32} />
+  ) : (
+    <Avatar name={lt.name ?? "L"} size="sm" />
+  );
+
+const rankBadge = (lt: TeenRow) => (
+  <Badge tone={lt.rank === "CAPTAIN" ? "accent" : "neutral"} size="sm">
+    {lt.rank === "CAPTAIN" ? "Captain" : "Lieutenant"}
+  </Badge>
+);
+
+const statusBadge = (lt: TeenRow) => (
+  <Badge tone={STATUS_TONE[lt.status] ?? "neutral"} size="sm">
+    {STATUS_LABEL[lt.status] ?? lt.status}
+  </Badge>
+);
+
+const columns: DataColumn<TeenRow>[] = [
+  {
+    key: "name",
+    header: "Name",
+    primary: true,
+    cell: (lt) => (
+      <span className="inline-flex items-center gap-3">
+        <span className="hidden lg:inline-flex">{teenAvatar(lt)}</span>
+        {lt.name}
+      </span>
+    ),
+  },
+  { key: "rank", header: "Rank", cell: rankBadge, card: "hidden" },
+  { key: "gender", header: "Gender", cell: (lt) => lt.gender || "-" },
+  // #10: a missing DOB is "Not set", never "56 yrs".
+  { key: "age", header: "Age", cell: (lt) => formatAge(lt.dateOfBirth) ?? <span className="text-neutral-400">Not set</span> },
+  { key: "base", header: "Base", cell: (lt) => lt.base?.name ?? "-" },
+  { key: "status", header: "Status", cell: statusBadge, card: "hidden" },
+];
 
 export default function LieutenantTable({ initialBaseId = "", initialStatus = "" }: { initialBaseId?: string; initialStatus?: string }) {
   const router = useRouter();
   const { data: session } = useSession();
   const user = session?.user;
   const isSuperAdmin = user?.role === "SUPERADMIN";
-  const [lieutenants, setLieutenants] = useState([]);
+  const canManage = isManager(user?.role);
+  const [lieutenants, setLieutenants] = useState<TeenRow[]>([]);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search);
   // "" = all bases (superadmin only; everyone else is scoped to their base server-side).
   const [baseId, setBaseId] = useState(initialBaseId);
   const [rank, setRank] = useState("");
   const [status, setStatus] = useState(initialStatus);
-  const [bases, setBases] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [bases, setBases] = useState<{ id: string; name: string }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isSuperAdmin) {
       fetch("/api/bases")
-        .then((res) => res.json())
+        .then((res) => (res.ok ? res.json() : []))
         .then(setBases);
     }
   }, [isSuperAdmin]);
 
   const limit = 10;
-  const fetchData = async () => {
-    const params = new URLSearchParams({ page: String(page), limit: String(limit), search, baseId, rank, status });
+  const userId = user?.id;
+  const fetchData = useCallback(async () => {
+    if (!userId) return;
+    const params = new URLSearchParams({ page: String(page), limit: String(limit), search: debouncedSearch, baseId, rank, status });
     setLoading(true);
+    setError(null);
     try {
       const res = await fetch(`/api/lieutenants?${params}`, { cache: "no-store" });
+      if (!res.ok) throw new Error(`The server answered ${res.status}.`);
       const { data, total } = await res.json();
       setLieutenants(data ?? []);
       setTotal(total ?? 0);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Network error.");
     } finally {
       setLoading(false);
     }
-  };
+  }, [userId, page, debouncedSearch, baseId, rank, status]);
 
   useEffect(() => {
-    if (user) fetchData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, page, search, baseId, rank, status]);
+    fetchData();
+  }, [fetchData]);
 
-  const handleView = (id: string) => {
-    router.push(`/dashboard/lieutenants/${id}`);
+  const withReset = (setter: (v: string) => void) => (v: string) => {
+    setter(v);
+    setPage(1);
   };
 
-  const totalPages = Math.ceil(total / limit);
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const filtered = !!(search || baseId || rank || status);
 
   return (
     <div>
-      <div className="flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center mb-4">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          {isSuperAdmin && (
-            <select
-              id="baseId"
-              aria-label="Base"
-              className={filterClass}
-              onChange={(e) => {
-                setBaseId(e.target.value);
-                setPage(1);
-              }}
-              value={baseId}
-            >
-              <option value="">All bases</option>
-              {bases.map((b: any) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          )}
-          <select
-            aria-label="Rank"
-            className={filterClass}
-            value={rank}
-            onChange={(e) => {
-              setRank(e.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">All ranks</option>
-            <option value="LIEUTENANT">Lieutenant</option>
-            <option value="CAPTAIN">Captain</option>
-          </select>
-          <select
-            aria-label="Status"
-            className={filterClass}
-            value={status}
-            onChange={(e) => {
-              setStatus(e.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">On the roster</option>
-            <option value="ACTIVE">Active</option>
-            <option value="INACTIVE">Inactive</option>
-            <option value="LEFT">Left</option>
-            <option value="GRADUATED">Graduated</option>
-          </select>
-        </div>
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center w-full sm:w-auto">
-          <input
-            type="text"
-            placeholder="Search by name..."
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(1);
-            }}
-            className="border border-neutral-300 px-3 py-2 rounded-lg w-full sm:w-64 text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-accent-400 focus:border-accent-500 transition-colors"
-          />
-          <button
-            onClick={() => fetchData()}
-            className="flex items-center px-4 py-2 bg-accent-50 text-accent-700 rounded-pill hover:bg-accent-100 w-full sm:w-auto justify-center transition-colors"
-          >
-            <ArrowPathIcon className={`w-5 h-5 mr-2 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </button>
-        </div>
-      </div>
-      <p className="text-sm text-neutral-500 mb-3">
-        {loading ? "Loading…" : `${total} ${total === 1 ? "teen" : "teens"}`}
-      </p>
+      <ListToolbar
+        search={{ value: search, onChange: withReset(setSearch), placeholder: "Search by name…" }}
+        filters={
+          <>
+            {isSuperAdmin && (
+              <FilterSelect aria-label="Base" value={baseId} onChange={(e) => withReset(setBaseId)(e.target.value)}>
+                <option value="">All bases</option>
+                {bases.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </FilterSelect>
+            )}
+            <FilterSelect aria-label="Rank" value={rank} onChange={(e) => withReset(setRank)(e.target.value)}>
+              <option value="">All ranks</option>
+              <option value="LIEUTENANT">Lieutenant</option>
+              <option value="CAPTAIN">Captain</option>
+            </FilterSelect>
+            <FilterSelect aria-label="Status" value={status} onChange={(e) => withReset(setStatus)(e.target.value)}>
+              <option value="">On the roster</option>
+              <option value="ACTIVE">Active</option>
+              <option value="INACTIVE">Inactive</option>
+              <option value="LEFT">Left</option>
+              <option value="GRADUATED">Graduated</option>
+            </FilterSelect>
+          </>
+        }
+        count={<ResultCount loading={loading} count={total} noun="teen" />}
+        actions={
+          <>
+            {canManage && <CreateLieutenantModal onCreated={fetchData} />}
+            <ActionMenu
+              label="More list actions"
+              items={[
+                { label: "Refresh", icon: ArrowPathIcon, onClick: fetchData },
+                {
+                  label: "Bulk upload (CSV)",
+                  icon: ArrowUpTrayIcon,
+                  description: "Add many lieutenants from a spreadsheet",
+                  onClick: () => router.push("/dashboard/lieutenants/bulk-upload"),
+                  hidden: !canManage,
+                },
+              ]}
+            />
+          </>
+        }
+      />
 
-      {/* Table for desktop, cards for mobile */}
-      <div>
-        {/* Desktop Table */}
-        <TableContainer className="hidden md:block">
-          <Table>
-            <TableHead>
-              <tr>
-                <TableHeaderCell>Name</TableHeaderCell>
-                <TableHeaderCell>Rank</TableHeaderCell>
-                <TableHeaderCell>Gender</TableHeaderCell>
-                <TableHeaderCell>Age</TableHeaderCell>
-                <TableHeaderCell>Base</TableHeaderCell>
-                <TableHeaderCell>Status</TableHeaderCell>
-                <TableHeaderCell>Actions</TableHeaderCell>
-              </tr>
-            </TableHead>
-            <tbody>
-              {lieutenants.map((lt: any) => (
-                <TableRow key={lt.id}>
-                  <TableCell className="flex items-center gap-3">
-                    {lt.imageKey ? (
-                      <PersonAvatar subject="teen" id={lt.id} imageKey={lt.imageKey} alt={`${lt.name}'s profile`} size={32} />
-                    ) : (
-                      <Avatar name={lt.name ?? "L"} size="sm" />
-                    )}
-                    <span className="font-medium text-neutral-900">{lt.name}</span>
-                  </TableCell>
-                  <TableCell>
-                    <span
-                      className={`px-2 py-0.5 rounded-pill text-xs font-medium ${
-                        lt.rank === "CAPTAIN" ? "bg-accent-100 text-accent-700" : "bg-neutral-100 text-neutral-600"
-                      }`}
-                    >
-                      {lt.rank === "CAPTAIN" ? "Captain" : "Lieutenant"}
-                    </span>
-                  </TableCell>
-                  <TableCell>{lt.gender}</TableCell>
-                  <TableCell>{calculateAge(lt.dateOfBirth)} yrs</TableCell>
-                  <TableCell>{lt.base?.name ?? "-"}</TableCell>
-                  <TableCell>
-                    <span className={`text-xs font-medium ${lt.status === "ACTIVE" ? "text-success-700" : "text-neutral-500"}`}>
-                      {STATUS_LABEL[lt.status] ?? lt.status}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <button onClick={() => handleView(lt.id)} title="View" className="p-2 rounded-pill hover:bg-accent-50 transition">
-                      <EyeIcon className="w-5 h-5 text-accent-600" />
-                    </button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </tbody>
-          </Table>
-        </TableContainer>
-        {/* Mobile Cards */}
-        <div className="md:hidden space-y-4">
-          {lieutenants.map((lt: any) => (
-            <Card key={lt.id} padded className="p-4 flex flex-col gap-2">
-              <div className="flex items-center gap-3 mb-2">
-                {lt.imageKey ? (
-                  <PersonAvatar subject="teen" id={lt.id} imageKey={lt.imageKey} alt={`${lt.name}'s profile`} size={32} />
-                ) : (
-                  <Avatar name={lt.name ?? "L"} size="sm" />
-                )}
-                <span className="font-medium text-sm text-neutral-900">{lt.name}</span>
-                <span
-                  className={`px-2 py-0.5 rounded-pill text-xs font-medium ${
-                    lt.rank === "CAPTAIN" ? "bg-accent-100 text-accent-700" : "bg-neutral-100 text-neutral-600"
-                  }`}
-                >
-                  {lt.rank === "CAPTAIN" ? "Captain" : "Lieutenant"}
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-4 text-sm text-neutral-600">
-                <div>
-                  <span className="font-semibold text-neutral-700">Gender:</span> {lt.gender}
-                </div>
-                <div>
-                  <span className="font-semibold text-neutral-700">Age:</span> {calculateAge(lt.dateOfBirth)} yrs
-                </div>
-                <div>
-                  <span className="font-semibold text-neutral-700">Base:</span> {lt.base?.name ?? "-"}
-                </div>
-              </div>
-              <div className="flex mt-2 justify-end">
-                <button onClick={() => handleView(lt.id)} title="View" className="p-2 rounded-pill hover:bg-accent-50 transition">
-                  <ArrowRightIcon className="w-5 h-5 text-accent-600" />
-                </button>
-              </div>
-            </Card>
-          ))}
-        </div>
-      </div>
+      <DataTable
+        label="Lieutenants"
+        rows={lieutenants}
+        columns={columns}
+        getRowId={(lt) => lt.id}
+        rowHref={(lt) => `/dashboard/lieutenants/${lt.id}`}
+        cardLeading={teenAvatar}
+        cardBadges={(lt) => (
+          <>
+            {rankBadge(lt)}
+            {statusBadge(lt)}
+          </>
+        )}
+        loading={loading}
+        error={error}
+        onRetry={fetchData}
+        empty={
+          filtered
+            ? { title: "No teens match these filters", description: "Try a different name, rank or status." }
+            : { title: "No lieutenants yet", description: canManage ? "Add a lieutenant, or bulk upload a CSV." : "Lieutenants in the platoons and squads you lead appear here." }
+        }
+      />
 
-      {!loading && lieutenants.length === 0 && (
-        <p className="text-sm text-neutral-500 text-center py-10">No teens match these filters.</p>
-      )}
-
-      <Pagination page={page} totalPages={totalPages} onChange={setPage} />
+      {totalPages > 1 && <Pagination page={page} totalPages={totalPages} onChange={setPage} />}
     </div>
   );
 }

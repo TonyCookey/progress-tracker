@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getHouseholds } from "@/lib/households";
-import { requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { contactData, contactOrder, getHouseholds } from "@/lib/households";
+import { requireRole, requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { createHouseholdSchema } from "@/lib/validation/household";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { readScope, allowArchived } from "@/lib/access";
@@ -25,18 +26,20 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
     const data = parseOrThrow(createHouseholdSchema, await req.json());
     assertBaseAccess(session, data.baseId);
 
+    const { rows, mirror } = contactData(data.contacts ?? []);
     const household = await prisma.household.create({
       data: {
         name: data.name,
         address: data.address ?? undefined,
-        primaryContactName: data.primaryContactName ?? undefined,
-        primaryContactPhone: data.primaryContactPhone ?? undefined,
+        ...mirror,
+        contacts: { create: rows },
         baseId: data.baseId ?? undefined,
       },
+      include: { contacts: { orderBy: contactOrder } },
     });
 
     return NextResponse.json(household);

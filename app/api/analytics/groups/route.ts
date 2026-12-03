@@ -23,13 +23,25 @@ export async function GET(req: Request) {
     const query = parseOrThrow(groupsQuerySchema, Object.fromEntries(searchParams));
 
     // Cross-base read rule (lib/access.ts); missing baseId → own base for non-SUPERADMIN.
-    const baseId = analyticsBaseId(await readScope(session), query.baseId);
+    const scope = await readScope(session);
+    const baseId = analyticsBaseId(scope, query.baseId);
 
     const { from, to } = resolveGroupsRange(query);
     const [result, teachingRates] = await Promise.all([
       getGroupBreakdown({ baseId, from, to }),
       getTeachingRateComparison({ baseId, from, to }),
     ]);
+    // Leaders: their own groups and their own teaching rate only.
+    const own = scope.groupIds;
+    if (own) {
+      const mine = <T extends { groupId: string }>(rows: T[]) => rows.filter((r) => own.includes(r.groupId));
+      return NextResponse.json({
+        platoons: mine(result.platoons),
+        squads: mine(result.squads),
+        attendanceByPlatoon: mine(result.attendanceByPlatoon),
+        teachingRates: teachingRates.filter((t) => t.userId === session.user.id),
+      });
+    }
     return NextResponse.json({ ...result, teachingRates });
   } catch (error) {
     return handleApiError(error);

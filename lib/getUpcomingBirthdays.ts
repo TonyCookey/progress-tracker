@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { NO_BASE, type ReadScope } from "@/lib/accessScope";
+import { NO_BASE, teenReadWhere, type ReadScope } from "@/lib/accessScope";
 import { OFF_ROSTER_STATUSES } from "@/lib/teens";
 
 // Computes the next occurrence of each person's birthday relative to today.
@@ -29,7 +29,7 @@ function nextOccurrenceExpr(dobColumn: string) {
   `;
 }
 
-const GENERAL_ROLES = `'SUPERADMIN', 'GENERAL', 'COLONEL', 'VOLUNTEER'`;
+const GENERAL_ROLES = `'SUPERADMIN', 'BASE_ADMIN', 'GENERAL', 'COLONEL', 'VOLUNTEER'`;
 
 // Teens: on the roster only (lib/teens.ts). Both teens and generals are limited to the
 // bases the caller may read (`scope` from lib/access.ts readScope). The base id is passed
@@ -100,5 +100,11 @@ export async function getUpcomingBirthdays(scope: ReadScope) {
     `, baseParam),
   ]);
 
+  // Leaders only see birthdays of teens in their own groups.
+  if (scope.groupIds) {
+    const own = await prisma.teen.findMany({ where: teenReadWhere(scope), select: { id: true } });
+    const ids = new Set(own.map((t) => t.id));
+    return { generals, teens: (teens as { id: string }[]).filter((t) => ids.has(t.id)), anniversaries };
+  }
   return { generals, teens, anniversaries };
 }

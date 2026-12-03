@@ -1,5 +1,8 @@
 "use client";
 
+import { useSession } from "next-auth/react";
+import { readApiError } from "@/lib/apiErrors";
+import { isManager } from "@/lib/roles";
 import { useForm } from "react-hook-form";
 import GroupMultiSelect, { GroupLite } from "@/components/activities/GroupMultiSelect";
 import { useRouter } from "next/navigation";
@@ -60,6 +63,16 @@ export default function CreateActivityForm() {
     fetchActivityTypes();
   }, []);
 
+  // Everyone but SUPERADMIN works in their own base; leaders must pick one of their groups.
+  const user = useSession().data?.user;
+  const isSuperAdmin = user?.role === "SUPERADMIN";
+  const visibleBases = isSuperAdmin ? bases : bases.filter((b) => b.id === user?.baseId);
+  const groupsRequired = !!user && !isManager(user.role);
+
+  useEffect(() => {
+    if (!isSuperAdmin && user?.baseId && bases.length) setValue("baseId", user.baseId);
+  }, [isSuperAdmin, user?.baseId, bases.length, setValue]);
+
   const onSubmit = async (data: any) => {
     try {
       if (data.baseId === "cross-base") {
@@ -73,7 +86,7 @@ export default function CreateActivityForm() {
       });
       if (!res.ok) {
         console.error("Failed to create activity", res.statusText);
-        toast.error("Failed to create activity");
+        toast.error((await readApiError(res, "Failed to create activity")).message);
         return;
       }
       reset();
@@ -108,8 +121,8 @@ export default function CreateActivityForm() {
 
         <UiSelect id="baseId" label="Base" {...register("baseId")}>
           <option value="">Select a Base</option>
-          <option value="cross-base">Cross Base</option>
-          {bases.map((b) => (
+          {isSuperAdmin && <option value="cross-base">Cross Base</option>}
+          {visibleBases.map((b) => (
             <option key={b.id} value={b.id}>
               {b.name}
             </option>
@@ -118,7 +131,7 @@ export default function CreateActivityForm() {
 
         <GroupMultiSelect
           id="platoonIds"
-          label="Platoons (optional)"
+          label={groupsRequired ? "Platoons" : "Platoons (optional)"}
           groups={platoons}
           baseId={selectedBaseId ?? ""}
           value={watch("platoonIds")}
@@ -127,8 +140,8 @@ export default function CreateActivityForm() {
 
         <GroupMultiSelect
           id="squadIds"
-          label="Squads (optional)"
-          hint="Leave both empty if the activity is open to every teen in the base. Attendance and turnout only expect members of the selected groups."
+          label={groupsRequired ? "Squads" : "Squads (optional)"}
+          hint={groupsRequired ? "Choose at least one of your platoons or squads." : "Leave both empty if the activity is open to every teen in the base. Attendance and turnout only expect members of the selected groups."}
           groups={squads}
           baseId={selectedBaseId ?? ""}
           value={watch("squadIds")}

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSession, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
+import { requireRole, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { createOfferingSchema } from "@/lib/validation/offering";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
 
     const { searchParams } = new URL(req.url);
     const pageParam = parseInt(searchParams.get("page") ?? "1");
@@ -74,7 +75,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
     const body = parseOrThrow(createOfferingSchema, await req.json());
 
     // Defaults service/date/base from a linked activity and checks it is in the same base.

@@ -1,40 +1,42 @@
 import { SelectHTMLAttributes, forwardRef, ReactNode } from "react";
 import clsx from "clsx";
+import { FieldLabel, FieldMessage, describedBy } from "./Field";
 
 export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
   label?: string;
   error?: string;
-  hint?: string;
+  hint?: ReactNode;
+  isRequired?: boolean;
+  wrapperClassName?: string;
   children: ReactNode;
 }
 
-const Select = forwardRef<HTMLSelectElement, SelectProps>(({ label, error, hint, className, id, children, ...props }, ref) => {
+const Select = forwardRef<HTMLSelectElement, SelectProps>(({ label, error, hint, isRequired, wrapperClassName, className, id, children, ...props }, ref) => {
   const selectId = id ?? props.name;
+  const msgId = describedBy(selectId, error, hint);
   return (
-    <div className="w-full">
+    <div className={clsx("w-full min-w-0", wrapperClassName)}>
       {label && (
-        <label htmlFor={selectId} className="block text-sm font-medium text-neutral-700 mb-1">
+        <FieldLabel htmlFor={selectId} isRequired={isRequired}>
           {label}
-        </label>
+        </FieldLabel>
       )}
       <select
         ref={ref}
         id={selectId}
         className={clsx(
-          "w-full border rounded-lg px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-accent-400 focus:border-accent-500 transition-colors bg-white min-h-11 md:min-h-0",
+          "w-full border rounded-lg px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-accent-400 focus:border-accent-500 transition-colors bg-white min-h-11 md:min-h-0 disabled:bg-neutral-50 disabled:text-neutral-500",
           error ? "border-danger-500" : "border-neutral-300",
           className,
         )}
         aria-invalid={!!error}
+        aria-required={isRequired || undefined}
+        aria-describedby={msgId}
         {...props}
       >
         {children}
       </select>
-      {error ? (
-        <p className="mt-1 text-xs text-danger-500">{error}</p>
-      ) : (
-        hint && <p className="mt-1 text-xs text-neutral-400">{hint}</p>
-      )}
+      <FieldMessage id={msgId} error={error} hint={hint} />
     </div>
   );
 });

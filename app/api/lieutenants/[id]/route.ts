@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession, requireRole, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { updateTeenSchema } from "@/lib/validation/teen";
 import { parseOrThrow } from "@/lib/validation/parse";
+import { contactOrder } from "@/lib/households";
 import { notDeleted } from "@/lib/softDelete";
 import { assertGroupsInBase, assertHouseholdInBase } from "@/lib/validateBaseRefs";
 import { statusChange } from "@/lib/teens";
-import { readScope, assertBaseRead, allowArchived } from "@/lib/access";
+import { readScope, assertTeenRead, allowArchived, teenReadWhere } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
@@ -23,7 +25,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
       include: {
         base: true,
         platoon: true,
-        household: true,
+        household: { include: { contacts: { orderBy: contactOrder } } },
         // A soft-deleted squad must not appear as one of this teen's active squads.
         squadMemberships: {
           where: { group: notDeleted(includeArchived) },
@@ -41,7 +43,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
       return NextResponse.json({ error: "Lieutenant not found" }, { status: 404 });
     }
     // Another base's teen is "not found" unless cross-base reads are on (S19).
-    assertBaseRead(scope, teen.baseId);
+    await assertTeenRead(scope, teen);
 
     // `platoon` is a to-one relation, so Prisma can't filter it out via `include`'s
     // `where` — null it out manually if that platoon was soft-deleted.
@@ -50,7 +52,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
 
     const siblings = teen.householdId
       ? await prisma.teen.findMany({
-          where: { householdId: teen.householdId, id: { not: teen.id }, ...notDeleted(includeArchived) },
+          where: { householdId: teen.householdId, id: { not: teen.id }, ...notDeleted(includeArchived), ...teenReadWhere(scope) },
         })
       : [];
 
@@ -79,7 +81,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
 
 export async function PUT(req: Request, { params }: { params: { id: string } }) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
     const data = parseOrThrow(updateTeenSchema, await req.json());
 
     const existingTeen = await prisma.teen.findUnique({ where: { id: params.id } });

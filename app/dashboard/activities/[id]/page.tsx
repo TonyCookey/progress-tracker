@@ -1,5 +1,6 @@
 "use client";
 
+import { isManager } from "@/lib/roles";
 import { formatDate } from "@/lib/formatDate";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -43,11 +44,9 @@ export default function ActivityDetailsPage({ params }: { params: { id: string }
     loadActivity();
   }, [loadActivity]);
 
-  // Same rule the participation PUT enforces (assertBaseAccess): leaders mark their own
-  // base's and cross-base activities; with cross-base reads on they can only view others.
-  const user = session?.user;
-  const readOnly =
-    !!activity && !!user && user.role !== "SUPERADMIN" && !activity.isCrossBase && activity.baseId !== user.baseId;
+  // Decided by the server (lib/access.ts), so buttons match what the API will accept.
+  const can = activity?.permissions ?? {};
+  const readOnly = !can.mark;
 
   const handleDelete = async () => {
     setDeleting(true);
@@ -88,16 +87,18 @@ export default function ActivityDetailsPage({ params }: { params: { id: string }
         <Card className="space-y-4 flex-1 min-w-0">
           <div className="flex items-start justify-between gap-4">
             <h2 className="text-xl md:text-2xl font-bold mb-2 text-accent-700 break-words min-w-0">{activity?.name}</h2>
-            {!readOnly && (
-              <div className="flex gap-2 shrink-0">
+            <div className="flex gap-2 shrink-0">
+              {can.edit && (
                 <Button size="sm" variant="secondary" onClick={() => router.push(`/dashboard/activities/${params.id}/edit`)}>
                   Edit
                 </Button>
+              )}
+              {can.remove && (
                 <Button size="sm" variant="danger" onClick={() => setConfirmDelete(true)}>
                   Delete
                 </Button>
-              </div>
-            )}
+              )}
+            </div>
           </div>
           <p>{activity?.description}</p>
           <p>Date: {formatDate(activity?.date)}</p>
@@ -144,44 +145,46 @@ export default function ActivityDetailsPage({ params }: { params: { id: string }
       </div>
 
       {/* S17: what was given at this activity (Offering.activityId). */}
-      <Card id="offerings" className="mb-6 md:mb-8">
-        <div className="flex items-start justify-between gap-4 mb-3">
-          <div>
-            <h3 className="text-lg font-semibold">Offerings</h3>
-            {activity && (
-              <p className="text-sm text-neutral-500">
-                Total: <span className="font-bold text-success-700 tabular-nums">{formatMoney(Number(activity.offeringsTotal ?? 0))}</span>
-              </p>
+      {isManager(session?.user?.role) && (
+        <Card id="offerings" className="mb-6 md:mb-8">
+          <div className="flex items-start justify-between gap-4 mb-3">
+            <div>
+              <h3 className="text-lg font-semibold">Offerings</h3>
+              {activity && (
+                <p className="text-sm text-neutral-500">
+                  Total: <span className="font-bold text-success-700 tabular-nums">{formatMoney(Number(activity.offeringsTotal ?? 0))}</span>
+                </p>
+              )}
+            </div>
+            {can.offerings && (
+              <Button size="sm" onClick={() => setRecordingOffering(true)}>
+                Record offering
+              </Button>
             )}
           </div>
-          {!readOnly && activity && (
-            <Button size="sm" onClick={() => setRecordingOffering(true)}>
-              Record offering
-            </Button>
+          {!activity ? (
+            <p className="text-sm text-neutral-400">Loading…</p>
+          ) : offerings.length === 0 ? (
+            <p className="text-sm text-neutral-500">No offerings recorded for this activity yet.</p>
+          ) : (
+            <ul className="divide-y divide-neutral-100">
+              {offerings.map((o) => (
+                <li key={o.id} className="flex items-center justify-between gap-4 py-2 text-sm">
+                  <div className="min-w-0">
+                    <span className="font-medium text-neutral-800">{typeLabel(o.type)}</span>
+                    {o.notes && <span className="block text-xs text-neutral-500 truncate">{o.notes}</span>}
+                  </div>
+                  <span className="font-semibold tabular-nums text-success-700 shrink-0">{formatMoney(Number(o.amount))}</span>
+                </li>
+              ))}
+            </ul>
           )}
-        </div>
-        {!activity ? (
-          <p className="text-sm text-neutral-400">Loading…</p>
-        ) : offerings.length === 0 ? (
-          <p className="text-sm text-neutral-500">No offerings recorded for this activity yet.</p>
-        ) : (
-          <ul className="divide-y divide-neutral-100">
-            {offerings.map((o) => (
-              <li key={o.id} className="flex items-center justify-between gap-4 py-2 text-sm">
-                <div className="min-w-0">
-                  <span className="font-medium text-neutral-800">{typeLabel(o.type)}</span>
-                  {o.notes && <span className="block text-xs text-neutral-500 truncate">{o.notes}</span>}
-                </div>
-                <span className="font-semibold tabular-nums text-success-700 shrink-0">{formatMoney(Number(o.amount))}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+        </Card>
+      )}
 
       <Card id="register" className="p-4 sm:p-6">
         <h3 className="text-lg font-semibold mb-3">{readOnly ? "Attendance" : "Take attendance"}</h3>
-        <AttendanceRegister activityId={params.id} readOnly={readOnly} onSummary={onSummary} />
+        <AttendanceRegister key={String(readOnly)} activityId={params.id} readOnly={readOnly} onSummary={onSummary} />
       </Card>
 
       <Modal isOpen={recordingOffering} onClose={() => setRecordingOffering(false)} title="Record offering" size="md">

@@ -1,10 +1,10 @@
 import { prisma } from "@/lib/prisma";
 import { NextResponse } from "next/server";
-import { requireSession, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
+import { requireSession, handleApiError, ApiError } from "@/lib/auth";
 import { markTeacherParticipationSchema, bulkTeacherParticipationSchema } from "@/lib/validation/activity";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { safeUserSelect } from "@/lib/users";
-import { readScope, assertBaseRead } from "@/lib/access";
+import { readScope, assertActivityRead, baseReadWhere, canMarkActivity } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
@@ -14,13 +14,14 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     const session = await requireSession();
     const activityId = params.id;
 
-    const activity = await prisma.activity.findUnique({ where: { id: activityId } });
+    const activity = await prisma.activity.findUnique({ where: { id: activityId }, include: { groups: { select: { id: true } } } });
     if (!activity) {
       return NextResponse.json({ error: "Activity not found" }, { status: 404 });
     }
-    assertBaseRead(await readScope(session), activity.isCrossBase ? null : activity.baseId, { allowNullBase: true });
+    const scope = await readScope(session);
+    assertActivityRead(scope, activity);
 
-    const userWhere = activity.isCrossBase || !activity.baseId ? { deletedAt: null } : { deletedAt: null, baseId: activity.baseId };
+    const userWhere = activity.isCrossBase || !activity.baseId ? { deletedAt: null, ...baseReadWhere(scope) } : { deletedAt: null, baseId: activity.baseId };
 
     const users = await prisma.user.findMany({
       where: userWhere,
@@ -54,18 +55,20 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     const activityId = params.id;
     const { userId, attended, role, notes } = parseOrThrow(markTeacherParticipationSchema, await req.json());
 
-    const activity = await prisma.activity.findUnique({ where: { id: activityId } });
+    const activity = await prisma.activity.findUnique({ where: { id: activityId }, include: { groups: { select: { id: true } } } });
     if (!activity) {
       return NextResponse.json({ error: "Activity not found" }, { status: 404 });
     }
-    if (!activity.isCrossBase) {
-      assertBaseAccess(session, activity.baseId);
-    }
+    if (!(await canMarkActivity(session, activity))) throw new ApiError(403, "You can't take attendance for this activity");
 
     const [user, existing] = await Promise.all([
       prisma.user.findUnique({ where: { id: userId } }),
       prisma.teacherParticipation.findFirst({ where: { activityId, userId } }),
     ]);
+
+    if (user && session.user.role !== "SUPERADMIN" && user.baseId !== session.user.baseId) {
+      throw new ApiError(403, "User is in another base", { userId: ["User is in another base"] });
+    }
 
     // Only block *new* attendance records for a soft-deleted user; allow
     // correcting an already-recorded entry for a user who has since been removed.
@@ -108,13 +111,11 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
     const activityId = params.id;
     const { marks } = parseOrThrow(bulkTeacherParticipationSchema, await req.json());
 
-    const activity = await prisma.activity.findUnique({ where: { id: activityId } });
+    const activity = await prisma.activity.findUnique({ where: { id: activityId }, include: { groups: { select: { id: true } } } });
     if (!activity) {
       return NextResponse.json({ error: "Activity not found" }, { status: 404 });
     }
-    if (!activity.isCrossBase) {
-      assertBaseAccess(session, activity.baseId);
-    }
+    if (!(await canMarkActivity(session, activity))) throw new ApiError(403, "You can't take attendance for this activity");
 
     const byUser = new Map(marks.map((m) => [m.userId, m.attended]));
     const userIds = Array.from(byUser.keys());
@@ -129,8 +130,12 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
 
       const fieldErrors: Record<string, string[]> = {};
       for (const userId of userIds) {
-        if (existingIds.has(userId)) continue;
         const user = userById.get(userId);
+        if (user && session.user.role !== "SUPERADMIN" && user.baseId !== session.user.baseId) {
+          fieldErrors[userId] = ["User is in another base"];
+          continue;
+        }
+        if (existingIds.has(userId)) continue;
         if (!user || user.deletedAt) fieldErrors[userId] = ["User is not active"];
         else if (!activity.isCrossBase && activity.baseId && user.baseId !== activity.baseId) fieldErrors[userId] = ["User is not in this activity's scope"];
       }

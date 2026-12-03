@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { requireSession, handleApiError } from "@/lib/auth";
+import { requireRole, handleApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { readScope, analyticsBaseId } from "@/lib/access";
 import { getOfferingsTrend, getOfferingsTrendByBase, getOfferingsByService, getOfferingsByType, getOfferingPerAttendee, getOfferingsMonthChange } from "@/lib/analytics";
 import { offeringsQuerySchema, resolveDateRange } from "@/lib/validation/analytics";
@@ -10,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
     const { searchParams } = new URL(req.url);
     const query = parseOrThrow(offeringsQuerySchema, Object.fromEntries(searchParams));
 

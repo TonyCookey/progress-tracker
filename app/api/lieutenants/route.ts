@@ -1,20 +1,21 @@
 // app/api/teens/route.ts
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { requireRole, requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { createTeenSchema } from "@/lib/validation/teen";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
 import { assertGroupsInBase, assertHouseholdInBase } from "@/lib/validateBaseRefs";
 import { onRosterWhere } from "@/lib/teens";
-import { readScope, listBaseId, allowArchived } from "@/lib/access";
+import { readScope, listBaseId, allowArchived, teenReadWhere } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
     const body = parseOrThrow(createTeenSchema, await req.json());
     assertBaseAccess(session, body.baseId);
 
@@ -88,6 +89,7 @@ export async function GET(req: Request) {
         mode: "insensitive" as const,
       },
       ...notDeleted(includeArchived),
+      ...teenReadWhere(scope),
     };
 
     const [data, total] = await Promise.all([

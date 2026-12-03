@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireRole, handleApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { onRosterWhere } from "@/lib/teens";
 import { readScope, listBaseId } from "@/lib/access";
 
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
 // GET ?baseId= -> everyone still on the roster, oldest first, for the graduation picker.
 export async function GET(req: Request) {
   try {
-    const session = await requireRole(["SUPERADMIN", "GENERAL"]);
+    const session = await requireRole(MANAGER_ROLES);
     const baseId = listBaseId(await readScope(session), new URL(req.url).searchParams.get("baseId"));
 
     const teens = await prisma.teen.findMany({

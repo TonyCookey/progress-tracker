@@ -36,7 +36,7 @@ export async function sendTodaysGreetings(now = new Date()): Promise<GreetingRes
   const generals = await prisma.user.findMany({
     where: {
       deletedAt: null,
-      role: { in: ["SUPERADMIN", "GENERAL", "COLONEL", "VOLUNTEER"] },
+      role: { in: ["SUPERADMIN", "BASE_ADMIN", "GENERAL", "COLONEL", "VOLUNTEER"] },
       OR: [{ dateOfBirth: { not: null } }, { anniversaryDate: { not: null } }],
     },
     select: { name: true, email: true, dateOfBirth: true, anniversaryDate: true },

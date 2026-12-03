@@ -1,3 +1,4 @@
+import { isManager } from "@/lib/roles";
 import RequireAuth from "@/components/auth/RequireAuth";
 import CreateGroupModal from "@/components/groups/CreateGroupModal";
 import GroupDirectory from "@/components/groups/GroupDirectory";
@@ -20,13 +21,14 @@ export default async function SquadsPage({ searchParams }: { searchParams: { bas
   return (
     <RequireAuth>
       <div className="p-4 md:p-6">
-        <PageHeader title="Squads" actions={<CreateGroupModal bases={bases} leaders={leaders} type="SQUAD" />} />
+        <PageHeader title="Squads" />
         <GroupDirectory
           groups={squads.map(squadMembers)}
           bases={[...bases].sort((a, b) => a.name.localeCompare(b.name))}
           baseId={searchParams.baseId}
           basePath="/dashboard/squads"
           noun="squad"
+          actions={isManager(session.user.role) ? <CreateGroupModal bases={scope.superadmin ? bases : bases.filter((b) => b.id === scope.ownBaseId)} leaders={leaders} type="SQUAD" /> : undefined}
         />
       </div>
     </RequireAuth>

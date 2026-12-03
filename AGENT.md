@@ -643,6 +643,22 @@ same `lib/` functions, so there's one source of truth for each query.
 - **Teen ↔ household base check**: create/PUT teen run `assertHouseholdInBase` (lib/validateBaseRefs)
   — the household must be the teen's base or base-less, else 400.
 
+### Dec 3 2026 — Roles, photo upload
+- **Roles** (`lib/roles.ts`): SUPERADMIN, **BASE_ADMIN** (runs one base; always pinned to it), and leaders
+  (GENERAL/COLONEL/VOLUNTEER) limited to groups they lead/support. Manager-only routes use
+  `requireRole(MANAGER_ROLES)`; deletes are SUPERADMIN. Leaders see teens/groups/activities through
+  `scope.groupIds` (`teenReadWhere`, `groupReadWhere`, `activityReadWhere`, `assertTeenRead`,
+  `assertActivityWrite`, `canMarkActivity`, `leaderFilter` in lib/access.ts). Use these, never ad-hoc checks.
+- `POST /api/groups/[id]/members` adds teens in bulk; leaders can't move a teen between platoons.
+
+### Dec 3 2026 — Household contacts + bulk add
+- `HouseholdContact` (name, relationship, phone, `isPrimary`) is the source of truth; build rows with `contactData()` (`lib/households.ts`), which guarantees one primary and mirrors it into the legacy `Household.primaryContact*` columns. `PUT /api/households/[id]` without `contacts` leaves them alone.
+- A teen's profile and form show household contacts instead of `guardianName/Phone` when the household has any. The guardian values stay saved and reappear if the household is removed (supersedes the S6 "show both" rule).
+- `POST /api/households/[id]/members` adds in bulk (managers only; `move: true` confirms moving). `AddMembersModal` is shared by platoons, squads and households.
+- Teen form options are limited to the chosen base via `forBase()`; platoon is optional there.
+- Leader accounts: `POST /api/generals` (Generals → Add general). `/auth/register` and its API are removed.
+- Photos: failures throw `PhotoUploadError`; the person is already saved, so never report "failed to create".
+
 ### Nov 28 2026 — S15: graduation, auth fixes, responsive shell
 - **Graduation.** `TeenStatus.GRADUATED` + `Teen.graduatedAt` / `graduationNote` (migration
   `20261128120000_add_teen_graduation`, additive). `lib/teens.ts` holds `OFF_ROSTER_STATUSES`

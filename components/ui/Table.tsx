@@ -1,4 +1,4 @@
-import { HTMLAttributes, ReactNode, TableHTMLAttributes } from "react";
+import { HTMLAttributes, ReactNode, TableHTMLAttributes, ThHTMLAttributes } from "react";
 import clsx from "clsx";
 
 export function TableContainer({ children, className }: { children: ReactNode; className?: string }) {
@@ -13,7 +13,7 @@ export function TableHead({ className, ...props }: HTMLAttributes<HTMLTableSecti
   return <thead className={clsx("bg-neutral-50", className)} {...props} />;
 }
 
-export function TableHeaderCell({ className, ...props }: HTMLAttributes<HTMLTableCellElement>) {
+export function TableHeaderCell({ className, ...props }: ThHTMLAttributes<HTMLTableCellElement>) {
   return (
     <th
       className={clsx("px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-neutral-500", className)}

@@ -1,5 +1,6 @@
 "use client";
 
+import { roleLabel } from "@/lib/roles";
 import { useEffect, useState } from "react";
 import LoadingSpinner from "../common/LoadingSpinner";
 import EditGeneralModal from "../generals/EditGeneralModal";
@@ -23,7 +24,6 @@ interface General {
   base: { name: string };
 }
 
-const roleLabel = (role: string) => role.charAt(0) + role.slice(1).toLowerCase();
 
 export default function UsersSettingsTable() {
   const toast = useToast();

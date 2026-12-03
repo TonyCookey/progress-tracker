@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { requireRole, requireSession, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
+import { contactData, contactOrder } from "@/lib/households";
 import { updateHouseholdSchema } from "@/lib/validation/household";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
-import { readScope, assertBaseRead, allowArchived } from "@/lib/access";
+import { readScope, assertBaseRead, allowArchived, teenReadWhere } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
@@ -20,12 +22,14 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
       where: { id: params.id, ...notDeleted(includeArchived) },
       include: {
         base: true,
-        teens: { where: notDeleted(includeArchived) },
+        contacts: { orderBy: contactOrder },
+        teens: { orderBy: { name: "asc" }, where: { ...notDeleted(includeArchived), ...teenReadWhere(scope) } },
       },
     });
 
     if (!household) return NextResponse.json({ error: "Household not found" }, { status: 404 });
     // Base-less households are shared by every base.
+    if (scope.groupIds && !household.teens.length) return NextResponse.json({ error: "Household not found" }, { status: 404 });
     assertBaseRead(scope, household.baseId, { allowNullBase: true });
 
     return NextResponse.json(household);
@@ -36,7 +40,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
 
 export async function PUT(req: Request, { params }: { params: { id: string } }) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
     const data = parseOrThrow(updateHouseholdSchema, await req.json());
 
     const existingHousehold = await prisma.household.findUnique({ where: { id: params.id } });
@@ -45,15 +49,25 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
     assertBaseAccess(session, existingHousehold.baseId);
     assertBaseAccess(session, data.baseId);
 
+    if (data.baseId && data.baseId !== existingHousehold.baseId) {
+      const elsewhere = await prisma.teen.count({ where: { householdId: params.id, deletedAt: null, baseId: { not: data.baseId } } });
+      if (elsewhere) {
+        const message = `${elsewhere} of its lieutenants ${elsewhere === 1 ? "is" : "are"} in another base`;
+        throw new ApiError(409, message, { baseId: [message] });
+      }
+    }
+
+    const contacts = data.contacts && contactData(data.contacts);
+
     const updatedHousehold = await prisma.household.update({
       where: { id: params.id },
       data: {
         name: data.name,
         address: data.address ?? undefined,
-        primaryContactName: data.primaryContactName ?? undefined,
-        primaryContactPhone: data.primaryContactPhone ?? undefined,
+        ...(contacts ? { ...contacts.mirror, contacts: { deleteMany: {}, create: contacts.rows } } : {}),
         baseId: data.baseId ?? null,
       },
+      include: { contacts: { orderBy: contactOrder } },
     });
 
     return NextResponse.json(updatedHousehold);
@@ -64,7 +78,7 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
 
 export async function DELETE(_req: Request, { params }: { params: { id: string } }) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(["SUPERADMIN"]);
 
     const household = await prisma.household.findUnique({ where: { id: params.id } });
     if (!household) return NextResponse.json({ error: "Household not found" }, { status: 404 });

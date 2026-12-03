@@ -5,7 +5,7 @@ import { z } from "zod";
 import { r2 } from "@/lib/r2";
 import { prisma } from "@/lib/prisma";
 import { requireSession, handleApiError, ApiError } from "@/lib/auth";
-import { readScope, assertBaseRead } from "@/lib/access";
+import { readScope, assertTeenRead } from "@/lib/access";
 import { parseOrThrow } from "@/lib/validation/parse";
 
 // Signs a person's photo only — never a caller-supplied key (S19). The client names the
@@ -25,9 +25,9 @@ export async function POST(req: NextRequest) {
 
     let imageKey: string | null = null;
     if (subject === "teen") {
-      const teen = await prisma.teen.findUnique({ where: { id }, select: { baseId: true, imageKey: true } });
+      const teen = await prisma.teen.findUnique({ where: { id }, select: { id: true, baseId: true, imageKey: true } });
       if (!teen) throw new ApiError(404, "Not found");
-      assertBaseRead(await readScope(session), teen.baseId);
+      await assertTeenRead(await readScope(session), teen);
       imageKey = teen.imageKey;
     } else {
       // A general's photo is visible to any signed-in user (unchanged).

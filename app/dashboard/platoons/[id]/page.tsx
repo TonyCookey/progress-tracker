@@ -1,4 +1,8 @@
 "use client";
+
+import { useSession } from "next-auth/react";
+import AddMembersModal from "@/components/groups/AddMembersModal";
+import { isManager } from "@/lib/roles";
 import LoadingSpinner from "@/components/common/LoadingSpinner";
 import { formatDate, formatDateUTC } from "@/lib/formatDate";
 import Link from "next/link";
@@ -12,6 +16,7 @@ import Badge from "@/components/ui/Badge";
 import Avatar from "@/components/ui/Avatar";
 import Button from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 type AttendanceTrendPoint = { activityId: string; activityName: string; date: string; rate: number | null };
 
@@ -32,7 +37,9 @@ type Platoon = {
 export default function PlatoonDetailsPage() {
   const { id } = useParams();
   const router = useRouter();
+  const role = useSession().data?.user?.role;
   const toast = useToast();
+  const [confirm, confirmDialog] = useConfirm();
   const [platoon, setPlatoon] = useState(null as Platoon | null);
 
   async function fetchPlatoon() {
@@ -61,7 +68,8 @@ export default function PlatoonDetailsPage() {
 
   const handleDelete = async () => {
     if (!platoon) return;
-    if (!confirm("Are you sure you want to delete this platoon?")) return;
+    const ok = await confirm({ title: "Delete this platoon?", description: "It will be archived and kept in past reports. A platoon that still has active teens can't be deleted - move them first.", confirmLabel: "Delete", tone: "danger" });
+    if (!ok) return;
 
     const res = await fetch(`/api/groups/${platoon.id}`, { method: "DELETE" });
     if (!res.ok) {
@@ -96,10 +104,12 @@ export default function PlatoonDetailsPage() {
           </Link>
         </div>
         <div className="flex gap-4 justify-end">
-          <EditGroupModal group={platoon} label="Platoon" onSuccess={fetchPlatoon} />
-          <Button variant="danger" onClick={handleDelete}>
-            Delete
-          </Button>
+          {isManager(role) && <EditGroupModal group={platoon} label="Platoon" onSuccess={fetchPlatoon} />}
+          {role === "SUPERADMIN" && (
+            <Button variant="danger" onClick={handleDelete}>
+              Delete
+            </Button>
+          )}
         </div>
       </Card>
 
@@ -141,6 +151,9 @@ export default function PlatoonDetailsPage() {
             <Badge tone="accent">
               {platoon.teens?.length ?? 0} Teen{platoon.teens?.length === 1 ? "" : "s"}
             </Badge>
+          </div>
+          <div className="mb-3">
+            <AddMembersModal endpoint={`/api/groups/${platoon.id}/members`} name={platoon.name} kind="platoon" onAdded={fetchPlatoon} />
           </div>
           {platoon.teens?.length ? (
             <ul className="divide-y divide-neutral-200">
@@ -189,6 +202,7 @@ export default function PlatoonDetailsPage() {
           )}
         </Card>
       </div>
+      {confirmDialog}
     </div>
   );
 }

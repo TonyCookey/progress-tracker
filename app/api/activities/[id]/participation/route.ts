@@ -1,9 +1,10 @@
 import { prisma } from "@/lib/prisma";
 import { NextResponse } from "next/server";
-import { requireSession, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
+import { requireSession, handleApiError, ApiError } from "@/lib/auth";
 import { markParticipationSchema, bulkParticipationSchema } from "@/lib/validation/activity";
 import { parseOrThrow } from "@/lib/validation/parse";
-import { readScope, assertBaseRead, baseReadWhere } from "@/lib/access";
+import { readScope, assertActivityRead, baseReadWhere, canMarkActivity, ledGroupIds } from "@/lib/access";
+import { isManager } from "@/lib/roles";
 import { registerTeenWhere, rosterAtWhere, newMarkProblem } from "@/lib/participation";
 
 // Reads the session (headers), so it must never be prerendered at build time.
@@ -18,10 +19,22 @@ async function loadActivity(activityId: string) {
   return activity;
 }
 
-// Writes: base leaders may only mark their own base's activities; cross-base activities
-// are open to any signed-in leader (unchanged from the original PATCH).
-function assertCanMark(session: Awaited<ReturnType<typeof requireSession>>, activity: { isCrossBase: boolean; baseId: string | null }) {
-  if (!activity.isCrossBase) assertBaseAccess(session, activity.baseId);
+// Writes. Returns the per-teen rule: nobody marks another base's teens (even on a cross-base
+// activity) except SUPERADMIN, and a leader on a multi-group activity marks their own groups'
+// teens plus visitors, never another leader's platoon/squad.
+async function assertCanMark(session: Awaited<ReturnType<typeof requireSession>>, activity: Awaited<ReturnType<typeof loadActivity>>) {
+  if (!(await canMarkActivity(session, activity))) throw new ApiError(403, "You can't take attendance for this activity");
+  const own = isManager(session.user.role) ? null : await ledGroupIds(session);
+  const activityGroups = activity.groups.map((g) => g.id);
+  return (teen: { baseId: string; groupId: string | null; squadMemberships: { groupId: string }[] } | null | undefined): string | null => {
+    if (!teen || session.user.role === "SUPERADMIN") return null;
+    if (teen.baseId !== session.user.baseId) return "Teen is in another base";
+    if (!own) return null;
+    const groups = [teen.groupId, ...teen.squadMemberships.map((m) => m.groupId)];
+    const mine = groups.some((g) => g && own.includes(g));
+    const someoneElses = groups.some((g) => g && activityGroups.includes(g));
+    return mine || !someoneElses ? null : "Teen is in another leader's platoon or squad";
+  };
 }
 
 /**
@@ -36,7 +49,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     const activityId = params.id;
     const activity = await loadActivity(activityId);
     const scope = await readScope(session);
-    assertBaseRead(scope, activity.isCrossBase ? null : activity.baseId, { allowNullBase: true });
+    assertActivityRead(scope, activity);
 
     const candidates = new URL(req.url).searchParams.get("candidates");
     if (candidates !== null) {
@@ -62,7 +75,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
 
     const groupIds = activity.groups.map((g) => g.id);
     const teens = await prisma.teen.findMany({
-      where: registerTeenWhere(activity),
+      where: { AND: [registerTeenWhere(activity), baseReadWhere(scope)] },
       select: {
         id: true,
         name: true,
@@ -77,6 +90,11 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
       },
       orderBy: { name: "asc" },
     });
+
+    // A leader sees their own groups' teens and visitors, not the other groups on the activity.
+    const own = scope.groupIds;
+    const isOwn = (t: { groupId: string | null; squadMemberships?: { groupId: string }[] }) =>
+      !own || (!!t.groupId && own.includes(t.groupId)) || !!t.squadMemberships?.some((m) => own.includes(m.groupId));
 
     const result = teens.map((teen) => {
       const inScope = groupIds.length
@@ -93,10 +111,11 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
         participationId: teen.activityParticipation[0]?.id ?? null,
         // Marked but outside the activity's platoons/squads - added as a late joiner.
         visitor: !inScope,
+        shown: isOwn(teen) || !inScope,
       };
     });
 
-    return NextResponse.json(result);
+    return NextResponse.json(result.filter((t) => t.shown).map(({ shown, ...t }) => t));
   } catch (error) {
     return handleApiError(error);
   }
@@ -109,12 +128,15 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     const { teenId, attended, notes } = parseOrThrow(markParticipationSchema, await req.json());
 
     const activity = await loadActivity(activityId);
-    assertCanMark(session, activity);
+    const markProblem = await assertCanMark(session, activity);
 
     const [teen, existing] = await Promise.all([
-      prisma.teen.findUnique({ where: { id: teenId } }),
+      prisma.teen.findUnique({ where: { id: teenId }, include: { squadMemberships: { select: { groupId: true } } } }),
       prisma.activityParticipation.findFirst({ where: { activityId, teenId } }),
     ]);
+
+    const forbidden = markProblem(teen);
+    if (forbidden) throw new ApiError(403, forbidden, { teenId: [forbidden] });
 
     // Only block *new* attendance records; an already-recorded entry can always be
     // corrected (e.g. for a teen who has since left/been removed).
@@ -146,7 +168,7 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
     const { marks } = parseOrThrow(bulkParticipationSchema, await req.json());
 
     const activity = await loadActivity(activityId);
-    assertCanMark(session, activity);
+    const markProblem = await assertCanMark(session, activity);
 
     // Last mark wins if a teen appears twice.
     const byTeen = new Map(marks.map((m) => [m.teenId, m.attended]));
@@ -156,7 +178,7 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
       const [teens, existing] = await Promise.all([
         tx.teen.findMany({
           where: { id: { in: teenIds } },
-          select: { id: true, baseId: true, deletedAt: true, status: true, graduatedAt: true, leftAt: true },
+          select: { id: true, baseId: true, deletedAt: true, status: true, graduatedAt: true, leftAt: true, groupId: true, squadMemberships: { select: { groupId: true } } },
         }),
         tx.activityParticipation.findMany({ where: { activityId, teenId: { in: teenIds } }, select: { teenId: true } }),
       ]);
@@ -165,6 +187,11 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
 
       const fieldErrors: Record<string, string[]> = {};
       for (const teenId of teenIds) {
+        const forbidden = markProblem(teenById.get(teenId));
+        if (forbidden) {
+          fieldErrors[teenId] = [forbidden];
+          continue;
+        }
         if (existingIds.has(teenId)) continue;
         const problem = newMarkProblem(activity, teenById.get(teenId));
         if (problem) fieldErrors[teenId] = [problem];

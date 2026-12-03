@@ -4,7 +4,7 @@ import ChangePasswordModal from "@/components/auth/ChangePasswordModal";
 import LoadingSpinner from "@/components/common/LoadingSpinner";
 import { useSession, signOut } from "next-auth/react";
 import { useEffect, useState } from "react";
-import { uploadPersonImage } from "@/lib/uploadImage";
+import { photoErrorMessage, uploadPersonImage } from "@/lib/uploadImage";
 import CreateImageField from "@/components/input/CreateImageField";
 import PersonAvatar from "@/components/ui/PersonAvatar";
 import Card from "@/components/ui/Card";
@@ -54,7 +54,7 @@ export default function ProfilePage() {
       setImageKey(data?.imageKey ?? null);
     } catch (err) {
       console.error("Failed to upload photo", err);
-      toast.error("Failed to upload photo");
+      toast.error(photoErrorMessage(err));
     } finally {
       setUploading(false);
     }

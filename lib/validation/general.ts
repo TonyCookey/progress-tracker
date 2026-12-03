@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ROLES } from "@/lib/roles";
 import { optionalDate } from "./parse";
 
 export const updateGeneralSchema = z.object({
@@ -8,7 +9,7 @@ export const updateGeneralSchema = z.object({
   dateOfBirth: optionalDate(),
   anniversaryDate: optionalDate(),
   gender: z.string().optional().nullable(),
-  role: z.enum(["SUPERADMIN", "GENERAL", "COLONEL", "VOLUNTEER"]),
+  role: z.enum(ROLES),
   baseId: z.string().min(1, "Base is required"),
 });
 

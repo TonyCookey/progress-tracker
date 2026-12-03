@@ -22,6 +22,7 @@ import {
   AcademicCapIcon,
 } from "@heroicons/react/24/outline";
 import { useSession } from "next-auth/react";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { UploadCloud } from "lucide-react";
 
 const links = [
@@ -33,11 +34,11 @@ const links = [
   { href: "/dashboard/graduands", label: "Graduands", icon: <AcademicCapIcon className="h-5 w-5" /> },
   { href: "/dashboard/households", label: "Households", icon: <HomeModernIcon className="h-5 w-5" /> },
   { href: "/dashboard/activities", label: "Activities", icon: <CalendarDaysIcon className="h-5 w-5" /> },
-  { href: "/dashboard/offerings", label: "Offerings", icon: <CurrencyDollarIcon className="h-5 w-5" /> },
+  { href: "/dashboard/offerings", label: "Offerings", icon: <CurrencyDollarIcon className="h-5 w-5" />, role: MANAGER_ROLES },
   { href: "/dashboard/birthdays", label: "Birthdays", icon: <CakeIcon className="h-5 w-5" /> },
-  { href: "/dashboard/new-converts", label: "New Converts", icon: <UserPlusIcon className="h-5 w-5" />, role: ["SUPERADMIN", "GENERAL"] },
-  { href: "/dashboard/first-timers", label: "First Timers", icon: <HandRaisedIcon className="h-5 w-5" />, role: ["SUPERADMIN", "GENERAL"] },
-  { href: "/dashboard/reports", label: "Monthly Report", icon: <ChartPieIcon className="h-5 w-5" />, role: ["SUPERADMIN", "GENERAL"] },
+  { href: "/dashboard/new-converts", label: "New Converts", icon: <UserPlusIcon className="h-5 w-5" />, role: MANAGER_ROLES },
+  { href: "/dashboard/first-timers", label: "First Timers", icon: <HandRaisedIcon className="h-5 w-5" />, role: MANAGER_ROLES },
+  { href: "/dashboard/reports", label: "Reports", icon: <ChartPieIcon className="h-5 w-5" /> },
   // { href: "/dashboard/lieutenants/bulk-upload", label: "Bulk Upload", icon: <UploadCloud className="h-5 w-5" />, role: "SUPERADMIN" },
   { href: "/dashboard/settings", label: "Settings", icon: <Cog6ToothIcon className="h-6 w-6" />, role: "SUPERADMIN" },
 ];
@@ -52,7 +53,7 @@ export default function Sidebar() {
   // Filter links based on role
   const visibleLinks = links.filter((link) => {
     if (!link.role) return true;
-    return Array.isArray(link.role) ? link.role.includes(userRole as string) : link.role === userRole;
+    return Array.isArray(link.role) ? (link.role as string[]).includes(userRole ?? "") : link.role === userRole;
   });
 
   // Highlight the section for nested pages too (e.g. a teen's detail page).

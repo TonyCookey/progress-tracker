@@ -45,6 +45,7 @@ export default function ConvertToTeenForm({ newConvert, onSuccess }: { newConver
     register,
     handleSubmit,
     setValue,
+    watch,
     formState: { errors },
   } = useForm<FormData>({
     defaultValues: {
@@ -59,7 +60,8 @@ export default function ConvertToTeenForm({ newConvert, onSuccess }: { newConver
   const toast = useToast();
   const [loading, setLoading] = useState(false);
   const [bases, setBases] = useState<Option[]>([]);
-  const [platoons, setPlatoons] = useState<Option[]>([]);
+  const [platoons, setPlatoons] = useState<(Option & { baseId: string })[]>([]);
+  const baseId = isSuperAdmin ? watch("baseId") : session?.user?.baseId;
 
   useEffect(() => {
     if (isSuperAdmin) {
@@ -135,7 +137,7 @@ export default function ConvertToTeenForm({ newConvert, onSuccess }: { newConver
         </Select>
 
         {isSuperAdmin && (
-          <Select label="Base" {...register("baseId", { required: true })} error={errors.baseId && "This field is required"}>
+          <Select label="Base" {...register("baseId", { required: true, onChange: () => setValue("groupId", "") })} error={errors.baseId && "This field is required"}>
             <option value="">Select a base</option>
             {bases.map((base) => (
               <option key={base.id} value={base.id}>
@@ -147,7 +149,7 @@ export default function ConvertToTeenForm({ newConvert, onSuccess }: { newConver
 
         <Select label="Platoon" {...register("groupId")}>
           <option value="">No platoon yet</option>
-          {platoons.map((platoon) => (
+          {platoons.filter((p) => p.baseId === baseId).map((platoon) => (
             <option key={platoon.id} value={platoon.id}>
               {platoon.name}
             </option>

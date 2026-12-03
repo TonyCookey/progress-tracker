@@ -296,7 +296,7 @@ export async function getOfferingsMonthChange({ baseId, from, to }: DateRange): 
 // counted as 0% turnout.
 // ---------------------------------------------------------------------------
 
-export type GroupFilter = { platoonIds?: string[]; squadIds?: string[] };
+export type GroupFilter = { platoonIds?: string[]; squadIds?: string[]; /** Leaders: only teens in these groups (lib/access.ts leaderFilter). */ leaderGroupIds?: string[] };
 export type AnalyticsScope = DateRange & GroupFilter;
 
 // "Active roster" for headcount-style analytics (demographics, group sizes) = `activeWhere`
@@ -313,7 +313,7 @@ const activeTeenFilter = activeWhere;
 const attendanceRosterWhere: Prisma.TeenWhereInput = { deletedAt: null, status: { not: "INACTIVE" } };
 
 function hasGroupFilter(f: GroupFilter) {
-  return !!(f.platoonIds?.length || f.squadIds?.length);
+  return !!(f.leaderGroupIds || f.platoonIds?.length || f.squadIds?.length);
 }
 
 // Platoons OR'd together, squads OR'd together, and the two dimensions AND'd - so
@@ -322,14 +322,19 @@ export function teenGroupWhere(f: GroupFilter): Prisma.TeenWhereInput {
   const and: Prisma.TeenWhereInput[] = [];
   if (f.platoonIds?.length) and.push({ groupId: { in: f.platoonIds } });
   if (f.squadIds?.length) and.push({ squadMemberships: { some: { groupId: { in: f.squadIds } } } });
+  if (f.leaderGroupIds) {
+    and.push({ OR: [{ groupId: { in: f.leaderGroupIds } }, { squadMemberships: { some: { groupId: { in: f.leaderGroupIds } } } }] });
+  }
   return and.length ? { AND: and } : {};
 }
 
 // With a group filter, only activities the filtered teens could have attended: open
 // activities (no groups attached) or ones attached to a selected group.
 function activityGroupWhere(f: GroupFilter): Prisma.ActivityWhereInput {
-  const ids = [...(f.platoonIds ?? []), ...(f.squadIds ?? [])];
-  if (!ids.length) return {};
+  // An explicit filter wins; otherwise a leader's own groups.
+  const picked = [...(f.platoonIds ?? []), ...(f.squadIds ?? [])];
+  const ids = picked.length ? picked : f.leaderGroupIds;
+  if (!ids) return {};
   return { OR: [{ groups: { none: {} } }, { groups: { some: { id: { in: ids } } } }] };
 }
 
@@ -673,8 +678,8 @@ const ENGAGEMENT_ORDER: EngagementBucket[] = ["Regular", "Occasional", "Rarely",
 // donut, which only reflected a rarely-edited status field (almost always ACTIVE).
 export async function getEngagement(scope: AnalyticsScope & { activityType?: string }): Promise<Engagement> {
   // Group filter narrows the roster; every activity a teen was expected at still counts.
-  const { platoonIds, squadIds, ...activityScope } = scope;
-  const [activities, roster] = await Promise.all([loadActivities(activityScope), loadRoster(scope.baseId, { platoonIds, squadIds })]);
+  const { platoonIds, squadIds, leaderGroupIds, ...activityScope } = scope;
+  const [activities, roster] = await Promise.all([loadActivities(activityScope), loadRoster(scope.baseId, { platoonIds, squadIds, leaderGroupIds })]);
   const recorded = activities.filter((a) => a.recorded);
 
   const counts = new Map<EngagementBucket, number>();

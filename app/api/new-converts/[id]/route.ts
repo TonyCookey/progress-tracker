@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSession, requireRole, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { requireRole, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { updateNewConvertSchema } from "@/lib/validation/newConvert";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
@@ -11,7 +12,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
     const scope = await readScope(session);
     const { searchParams } = new URL(req.url);
     const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
@@ -34,7 +35,7 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
 
 export async function PUT(req: Request, { params }: { params: { id: string } }) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
     const data = parseOrThrow(updateNewConvertSchema, await req.json());
 
     const existing = await prisma.newConvert.findUnique({ where: { id: params.id } });

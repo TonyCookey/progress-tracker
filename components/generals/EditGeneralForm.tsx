@@ -1,9 +1,10 @@
 "use client";
 
+import { ROLES, ROLE_LABEL } from "@/lib/roles";
 import { useForm } from "react-hook-form";
 import { useState, useEffect } from "react";
 import { useSyncSelectValue } from "@/lib/hooks/useSyncSelectValue";
-import { uploadPersonImage } from "@/lib/uploadImage";
+import { photoErrorMessage, uploadPersonImage } from "@/lib/uploadImage";
 import CreateImageField from "@/components/input/CreateImageField";
 import PersonAvatar from "@/components/ui/PersonAvatar";
 import Input from "@/components/ui/Input";
@@ -83,7 +84,13 @@ export default function EditGeneralForm({ general, onSuccess }: { general: Gener
       }
 
       if (imageFile) {
-        await uploadPersonImage(imageFile, "general", general.id);
+        try {
+          await uploadPersonImage(imageFile, "general", general.id);
+        } catch (err) {
+          console.error("Photo upload failed", err);
+          toast.error(`Details saved, but the photo was not. ${photoErrorMessage(err)} Save again to retry.`);
+          return;
+        }
       }
       reset();
       toast.success("General updated successfully");
@@ -129,10 +136,11 @@ export default function EditGeneralForm({ general, onSuccess }: { general: Gener
         </Select>
 
         <Select label="Role" {...register("role", { required: true })}>
-          <option value="SUPERADMIN">Super Admin</option>
-          <option value="GENERAL">General</option>
-          <option value="COLONEL">Colonel</option>
-          <option value="VOLUNTEER">Volunteer</option>
+          {ROLES.map((r) => (
+            <option key={r} value={r}>
+              {ROLE_LABEL[r]}
+            </option>
+          ))}
         </Select>
       </div>
 

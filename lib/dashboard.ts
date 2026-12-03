@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { onRosterWhere } from "@/lib/teens";
+import { activityReadWhere, groupReadWhere, listBaseId, teenReadWhere, type ReadScope } from "@/lib/accessScope";
 
 export type DashboardStat = { label: string; value: number; href: string; hint?: string };
 export type DashboardBaseSummary = {
@@ -16,6 +17,7 @@ export type DashboardSummary = {
 
 const ROLES = [
   { role: "SUPERADMIN", label: "Superadmins" },
+  { role: "BASE_ADMIN", label: "Base Admins" },
   { role: "GENERAL", label: "Generals" },
   { role: "COLONEL", label: "Colonels" },
   { role: "VOLUNTEER", label: "Volunteers" },
@@ -25,24 +27,29 @@ const ROLES = [
 // so "12 Alpha squads" opens exactly those 12 squads.
 // `scopeBaseId` limits every count to one base (non-superadmins only ever see their own
 // base in the lists these cards link to, so the numbers must match).
-export async function getDashboardSummary(scopeBaseId?: string): Promise<DashboardSummary> {
+export async function getDashboardSummary(scope: ReadScope): Promise<DashboardSummary> {
+  const scopeBaseId = listBaseId(scope);
+  // Leaders: the same group limits their lists use, so every number matches its list.
+  const teen = teenReadWhere(scope);
+  const group = groupReadWhere(scope);
+  const activity = scope.groupIds ? activityReadWhere(scope) : scopeBaseId ? { baseId: scopeBaseId } : {};
   const bases = await prisma.base.findMany({ where: scopeBaseId ? { id: scopeBaseId } : {}, orderBy: { name: "asc" } });
   const base = scopeBaseId ? { baseId: scopeBaseId } : {};
 
   const [teensCount, inactiveCount, usersCount, activitiesCount, squadsCount, platoonsCount, roleCounts, teensByBase, groupsByBase, usersByBase, graduatedCount] =
     await Promise.all([
       // "On the roster" (lib/teens.ts) — the same definition as the lieutenants list default.
-      prisma.teen.count({ where: { ...onRosterWhere, ...base } }),
-      prisma.teen.count({ where: { deletedAt: null, status: "INACTIVE", ...base } }),
+      prisma.teen.count({ where: { ...onRosterWhere, ...base, ...teen } }),
+      prisma.teen.count({ where: { deletedAt: null, status: "INACTIVE", ...base, ...teen } }),
       prisma.user.count({ where: { deletedAt: null, ...base } }),
-      prisma.activity.count({ where: { deletedAt: null, ...base } }),
-      prisma.group.count({ where: { type: "SQUAD", deletedAt: null, ...base } }),
-      prisma.group.count({ where: { type: "PLATOON", deletedAt: null, ...base } }),
+      prisma.activity.count({ where: { deletedAt: null, ...activity } }),
+      prisma.group.count({ where: { type: "SQUAD", deletedAt: null, ...base, ...group } }),
+      prisma.group.count({ where: { type: "PLATOON", deletedAt: null, ...base, ...group } }),
       prisma.user.groupBy({ by: ["role"], where: { deletedAt: null, ...base }, _count: { _all: true } }),
-      prisma.teen.groupBy({ by: ["baseId"], where: onRosterWhere, _count: { _all: true } }),
-      prisma.group.groupBy({ by: ["baseId", "type"], where: { deletedAt: null }, _count: { _all: true } }),
+      prisma.teen.groupBy({ by: ["baseId"], where: { ...onRosterWhere, ...teen }, _count: { _all: true } }),
+      prisma.group.groupBy({ by: ["baseId", "type"], where: { deletedAt: null, ...group }, _count: { _all: true } }),
       prisma.user.groupBy({ by: ["baseId"], where: { deletedAt: null }, _count: { _all: true } }),
-      prisma.teen.count({ where: { deletedAt: null, status: "GRADUATED", ...base } }),
+      prisma.teen.count({ where: { deletedAt: null, status: "GRADUATED", ...base, ...teen } }),
     ]);
 
   const roleCount = (role: string) => roleCounts.find((r) => r.role === role)?._count._all ?? 0;
@@ -86,8 +93,8 @@ export async function getDashboardSummary(scopeBaseId?: string): Promise<Dashboa
 }
 
 // Flat card list kept for the existing GET /api/dashboard consumers.
-export async function getDashboardCards(scopeBaseId?: string) {
-  const summary = await getDashboardSummary(scopeBaseId);
+export async function getDashboardCards(scope: ReadScope) {
+  const summary = await getDashboardSummary(scope);
   return [
     ...summary.headline.map(({ label, value, href }) => ({ label: `Total ${label}`, value, href })),
     ...summary.roles.map(({ label, value, href }) => ({ label: `Role: ${label}`, value, href })),

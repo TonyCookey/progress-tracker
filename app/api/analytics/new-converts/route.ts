@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { requireSession, handleApiError } from "@/lib/auth";
+import { requireRole, handleApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { readScope, analyticsBaseId } from "@/lib/access";
 import { getNewConvertFunnel } from "@/lib/analytics";
 import { dateRangeSchema, resolveDateRange } from "@/lib/validation/analytics";
@@ -10,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
     const { searchParams } = new URL(req.url);
     const query = parseOrThrow(dateRangeSchema, Object.fromEntries(searchParams));
 

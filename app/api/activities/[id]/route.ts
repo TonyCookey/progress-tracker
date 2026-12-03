@@ -3,9 +3,10 @@ import { prisma } from "@/lib/prisma";
 import { requireSession, requireRole, assertBaseAccess, handleApiError } from "@/lib/auth";
 import { createActivitySchema } from "@/lib/validation/activity";
 import { parseOrThrow } from "@/lib/validation/parse";
+import { isManager } from "@/lib/roles";
 import { notDeleted } from "@/lib/softDelete";
 import { assertGroupsInBase, assertGroupsExist } from "@/lib/validateBaseRefs";
-import { readScope, assertBaseRead, allowArchived } from "@/lib/access";
+import { readScope, assertActivityRead, assertActivityWrite, canMarkActivity, allowArchived } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
@@ -35,10 +36,18 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     if (!activity) {
       return NextResponse.json({ error: "Activity not found" }, { status: 404 });
     }
-    assertBaseRead(scope, activity.isCrossBase ? null : activity.baseId, { allowNullBase: true });
+    assertActivityRead(scope, activity);
 
     const offeringsTotal = activity.offerings.reduce((sum, o) => sum + Number(o.amount), 0);
-    return NextResponse.json({ ...activity, offeringsTotal });
+    const manager = isManager(session.user.role);
+    const permissions = {
+      edit: await assertActivityWrite(session, activity, activity.groups.map((g) => g.id)).then(() => true, () => false),
+      mark: await canMarkActivity(session, activity),
+      offerings: manager && (session.user.role === "SUPERADMIN" || activity.baseId === session.user.baseId),
+      remove: session.user.role === "SUPERADMIN",
+    };
+    // Offerings are for managers only.
+    return NextResponse.json({ ...activity, offerings: manager ? activity.offerings : [], offeringsTotal: manager ? offeringsTotal : 0, permissions });
   } catch (error) {
     return handleApiError(error);
   }
@@ -46,25 +55,21 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
 
 export async function PUT(req: Request, { params }: { params: { id: string } }) {
   try {
-    const session = await requireRole(["SUPERADMIN", "GENERAL"]);
+    const session = await requireSession();
     const body = parseOrThrow(createActivitySchema, await req.json());
     const { name, description, type, date, platoonId, platoonIds, squadIds } = body;
 
-    const existingActivity = await prisma.activity.findUnique({ where: { id: params.id } });
+    const existingActivity = await prisma.activity.findUnique({ where: { id: params.id }, include: { groups: { select: { id: true } } } });
     if (!existingActivity) return NextResponse.json({ error: "Activity not found" }, { status: 404 });
 
     const isCrossBase = body.baseId === "cross-base" ? true : body.isCrossBase;
     const baseId = isCrossBase ? null : body.baseId;
 
-    assertBaseAccess(session, existingActivity.isCrossBase ? null : existingActivity.baseId);
-    if (!isCrossBase) {
-      assertBaseAccess(session, baseId);
-    } else if (session.user.role !== "SUPERADMIN") {
-      assertBaseAccess(session, null);
-    }
-
     // An activity can be for several platoons and several squads at once.
     const groupIds = Array.from(new Set([...(platoonId ? [platoonId] : []), ...platoonIds, ...squadIds]));
+    // Both what it was and what it becomes must be theirs to manage.
+    await assertActivityWrite(session, existingActivity, existingActivity.groups.map((g) => g.id));
+    await assertActivityWrite(session, { baseId: baseId ?? null, isCrossBase }, groupIds);
 
     // A base-scoped activity may only attach its own base's groups; a cross-base
     // activity may span groups from any base, so just check they exist.
@@ -93,7 +98,7 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
 
 export async function DELETE(_req: Request, { params }: { params: { id: string } }) {
   try {
-    const session = await requireRole(["SUPERADMIN", "GENERAL"]);
+    const session = await requireRole(["SUPERADMIN"]);
 
     const activity = await prisma.activity.findUnique({ where: { id: params.id } });
     if (!activity) return NextResponse.json({ error: "Activity not found" }, { status: 404 });

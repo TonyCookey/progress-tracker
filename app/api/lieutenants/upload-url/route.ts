@@ -5,7 +5,8 @@ import { z } from "zod";
 import { r2 } from "@/lib/r2";
 import { prisma } from "@/lib/prisma";
 import { nanoid } from "nanoid";
-import { requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { requireRole, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { parseOrThrow } from "@/lib/validation/parse";
 
 const uploadUrlSchema = z.object({
@@ -17,7 +18,7 @@ const uploadUrlSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
     const { lieutenantId, fileType } = parseOrThrow(uploadUrlSchema, await req.json());
 
     const teen = await prisma.teen.findUnique({ where: { id: lieutenantId } });
@@ -34,7 +35,7 @@ export async function POST(req: NextRequest) {
       ContentType: fileType,
     });
 
-    const url = await getSignedUrl(r2, command, { expiresIn: 60 });
+    const url = await getSignedUrl(r2, command, { expiresIn: 300 });
 
     return NextResponse.json({ url, key });
   } catch (error) {

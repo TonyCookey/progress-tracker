@@ -1,12 +1,13 @@
 "use client";
 
+import { roleLabel } from "@/lib/roles";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import LoadingSpinner from "@/components/common/LoadingSpinner";
 import { formatDate, formatDateUTC } from "@/lib/formatDate";
-import { calculateAge } from "@/lib/calculateAge";
+import { formatAge } from "@/lib/calculateAge";
 import EditGeneralModal from "@/components/generals/EditGeneralModal";
 import LineTrendChart from "@/components/charts/LineTrendChart";
 import StatTile from "@/components/charts/StatTile";
@@ -17,6 +18,7 @@ import Button from "@/components/ui/Button";
 import Avatar from "@/components/ui/Avatar";
 import PersonAvatar from "@/components/ui/PersonAvatar";
 import { useToast } from "@/components/ui/Toast";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 type TeachingRecord = {
   activityId: string;
@@ -32,7 +34,7 @@ type General = {
   email: string;
   role: string;
   gender: string;
-  dateOfBirth: string;
+  dateOfBirth: string | null;
   baseId: string;
   base: { id: string; name: string };
   imageKey?: string | null;
@@ -48,6 +50,7 @@ export default function GeneralDetailsPage() {
   const toast = useToast();
   const [general, setGeneral] = useState(null as General | null);
   const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [confirm, confirmDialog] = useConfirm();
 
   async function fetchGeneral() {
     const res = await fetch(`/api/generals/${id}`, { cache: "no-store" });
@@ -81,7 +84,13 @@ export default function GeneralDetailsPage() {
   }, [id]);
 
   const handleDelete = async (generalId: string) => {
-    if (!confirm("Are you sure you want to delete this general?")) return;
+    const ok = await confirm({
+      title: "Delete this general?",
+      description: `${general?.name ?? "This account"} will be deactivated and can no longer sign in. Their history stays in reports.`,
+      confirmLabel: "Delete",
+      tone: "danger",
+    });
+    if (!ok) return;
 
     const res = await fetch(`/api/generals/${generalId}`, {
       method: "DELETE",
@@ -112,7 +121,7 @@ export default function GeneralDetailsPage() {
           <div>
             <h2 className="text-2xl font-bold mb-2 text-neutral-900">{general.name}</h2>
             <Badge tone="accent" className="mb-2">
-              {general.role}
+              {roleLabel(general.role)}
             </Badge>
             <p className="text-neutral-600 mb-1">
               <strong className="text-neutral-800">Gender:</strong> {general.gender}
@@ -176,8 +185,8 @@ export default function GeneralDetailsPage() {
       </div>
 
       {/* Stat Tiles */}
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-8">
-        <StatTile label="Age" value={general.dateOfBirth ? `${calculateAge(general.dateOfBirth)} yrs` : "N/A"} />
+      <div className={`grid grid-cols-2 gap-4 mb-8 ${formatAge(general.dateOfBirth) ? "md:grid-cols-3" : ""}`}>
+        {formatAge(general.dateOfBirth) && <StatTile label="Age" value={formatAge(general.dateOfBirth)!} />}
         <StatTile label="Activities Taught" value={general.teaching.length} />
         <StatTile label="Teaching Attendance Rate" value={general.teachingRate !== null ? `${general.teachingRate}%` : "N/A"} />
       </div>
@@ -230,12 +239,17 @@ export default function GeneralDetailsPage() {
             Change Password
           </Button>
         )}
-        <EditGeneralModal general={general} onSuccess={fetchGeneral} />
-        <Button variant="danger" onClick={() => handleDelete(general.id)}>
-          Delete
-        </Button>
+        {session?.user?.role === "SUPERADMIN" && (
+          <>
+            <EditGeneralModal general={general} onSuccess={fetchGeneral} />
+            <Button variant="danger" onClick={() => handleDelete(general.id)}>
+              Delete
+            </Button>
+          </>
+        )}
       </div>
 
+      {confirmDialog}
       <ChangePasswordModal isOpen={showPasswordModal} onClose={() => setShowPasswordModal(false)} onSubmit={handlePasswordUpdate} />
     </div>
   );

@@ -2,7 +2,12 @@
 import { NextResponse } from "next/server";
 import { Prisma, UserRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSession, handleApiError } from "@/lib/auth";
+import { requireSession, requireRole, handleApiError, ApiError } from "@/lib/auth";
+import { ROLES, type Role } from "@/lib/roles";
+import { generateTempPassword } from "@/lib/tempPassword";
+import { updateGeneralSchema } from "@/lib/validation/general";
+import { parseOrThrow } from "@/lib/validation/parse";
+import bcrypt from "bcrypt";
 import { notDeleted } from "@/lib/softDelete";
 import { safeUserSelect } from "@/lib/users";
 import { readScope, listBaseId, allowArchived } from "@/lib/access";
@@ -21,7 +26,7 @@ export async function GET(req: Request) {
     const skip = (page - 1) * limit;
     const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
     const roleParam = searchParams.get("role");
-    const role = roleParam && ["SUPERADMIN", "GENERAL", "COLONEL", "VOLUNTEER"].includes(roleParam) ? (roleParam as UserRole) : undefined;
+    const role = roleParam && ROLES.includes(roleParam as Role) ? (roleParam as UserRole) : undefined;
     // Restricted callers are pinned to their own base (lib/access.ts).
     const baseId = listBaseId(scope, searchParams.get("baseId"));
     const search = searchParams.get("search")?.trim();
@@ -50,6 +55,36 @@ export async function GET(req: Request) {
       total: count,
       totalPages: Math.ceil(count / limit),
     });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+// Creates a leader account with a one-time temporary password (returned once, never
+// stored in plain text); they must set their own at first sign-in. Replaces /auth/register.
+export async function POST(req: Request) {
+  try {
+    await requireRole(["SUPERADMIN"]);
+    const data = parseOrThrow(updateGeneralSchema, await req.json().catch(() => null));
+
+    if (!(await prisma.base.findUnique({ where: { id: data.baseId }, select: { id: true } }))) {
+      throw new ApiError(400, "Base not found", { baseId: ["Base not found"] });
+    }
+    const duplicate = await prisma.user.findFirst({
+      where: { OR: [{ email: { equals: data.email, mode: "insensitive" } }, { username: data.username }] },
+      select: { username: true },
+    });
+    if (duplicate) {
+      const field = duplicate.username === data.username ? "username" : "email";
+      throw new ApiError(400, `That ${field} is already in use`, { [field]: [`That ${field} is already in use`] });
+    }
+
+    const tempPassword = generateTempPassword();
+    const user = await prisma.user.create({
+      data: { ...data, gender: data.gender || null, password: await bcrypt.hash(tempPassword, 10), mustChangePassword: true },
+      select: safeUserSelect,
+    });
+    return NextResponse.json({ user, tempPassword }, { status: 201 });
   } catch (error) {
     return handleApiError(error);
   }

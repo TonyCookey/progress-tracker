@@ -1,4 +1,6 @@
 "use client";
+
+import { isManager } from "@/lib/roles";
 import { useEffect, useState } from "react";
 import { ArrowPathIcon } from "@heroicons/react/24/outline";
 import { useSession } from "next-auth/react";
@@ -19,7 +21,7 @@ export default function OfferingsTable() {
   const { data: session } = useSession();
   const user = session?.user;
   const isSuperAdmin = user?.role === "SUPERADMIN";
-  const canEditOffering = user?.role === "SUPERADMIN" || user?.role === "GENERAL";
+  const canEditOffering = isManager(user?.role);
   const [offerings, setOfferings] = useState([]);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);

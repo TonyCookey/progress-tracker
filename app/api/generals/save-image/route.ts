@@ -35,20 +35,21 @@ export async function POST(req: NextRequest) {
       throw new ApiError(403, "Forbidden");
     }
 
+    await prisma.user.update({
+      where: { id: userId },
+      data: { imageKey: key },
+    });
+
     // delete old image if exists (only ever one of this general's own keys)
     if (user.imageKey && user.imageKey !== key && user.imageKey.startsWith(`general/${user.id}/`)) {
+      // Best effort: a failed cleanup must not fail the new photo.
       await r2.send(
         new DeleteObjectCommand({
           Bucket: process.env.R2_BUCKET!,
           Key: user.imageKey,
         }),
-      );
+      ).catch((error) => console.error("[save-image] Failed to delete old photo", error));
     }
-
-    await prisma.user.update({
-      where: { id: userId },
-      data: { imageKey: key },
-    });
 
     return NextResponse.json({ success: true });
   } catch (error) {

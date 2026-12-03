@@ -9,6 +9,7 @@ datasource db {
 
 enum UserRole {
   SUPERADMIN
+  BASE_ADMIN
   GENERAL
   COLONEL
   VOLUNTEER
@@ -279,19 +280,36 @@ model FirstTimer {
 }
 
 model Household {
-  id                  String    @id @default(cuid())
+  id                  String             @id @default(cuid())
   name                String
   address             String?
+  // Legacy single contact. `contacts` is the source of truth; these mirror the primary contact.
   primaryContactName  String?
   primaryContactPhone String?
+  contacts            HouseholdContact[]
   baseId              String?
-  base                Base?     @relation(fields: [baseId], references: [id])
+  base                Base?              @relation(fields: [baseId], references: [id])
   teens               Teen[]
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
   deletedAt           DateTime?
 
   @@index([baseId])
+}
+
+model HouseholdContact {
+  id           String    @id @default(cuid())
+  householdId  String
+  household    Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  name         String
+  relationship String?
+  phone        String?
+  isPrimary    Boolean   @default(false)
+  sortOrder    Int       @default(0)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([householdId])
 }
 
 enum ReportStatus {

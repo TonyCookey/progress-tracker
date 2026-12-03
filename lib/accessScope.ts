@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+
 // Pure read-scope helpers with no imports, so data modules (lib/users.ts, lib/groups.ts…)
 // can use them without an import cycle through lib/auth.ts. Import from "@/lib/access".
 
@@ -7,7 +9,27 @@ export type ReadScope = {
   /** The caller's own base (always set for non-SUPERADMIN). */
   ownBaseId: string | null;
   superadmin: boolean;
+  /**
+   * null → not limited to groups (managers). Otherwise the caller is a leader, and teens,
+   * groups and activities are limited to these platoons/squads.
+   */
+  groupIds: string[] | null;
 };
+
+/** Teens the caller may see. Spread last-safe: wrapped in AND. Combine with the base rule. */
+export function teenReadWhere(scope: ReadScope): { AND?: Prisma.TeenWhereInput[] } {
+  if (!scope.groupIds) return {};
+  return { AND: [{ OR: [{ groupId: { in: scope.groupIds } }, { squadMemberships: { some: { groupId: { in: scope.groupIds } } } }] }] };
+}
+
+export function groupReadWhere(scope: ReadScope): { id?: { in: string[] } } {
+  return scope.groupIds ? { id: { in: scope.groupIds } } : {};
+}
+
+/** Leaders: activities attached to one of their groups. Others: own base + cross-base. */
+export function activityReadWhere(scope: ReadScope): Prisma.ActivityWhereInput {
+  return scope.groupIds ? { AND: [{ groups: { some: { id: { in: scope.groupIds } } } }] } : sharedBaseReadWhere(scope);
+}
 
 // A restricted caller with no base must match nothing (never fall through to "all").
 export const NO_BASE = "__no_base__";
