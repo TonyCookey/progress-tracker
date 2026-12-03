@@ -3,6 +3,7 @@
 import { useSession, signOut } from "next-auth/react";
 import { useState, useRef, useEffect } from "react";
 import { ChevronDownIcon } from "@heroicons/react/24/solid";
+import Link from "next/link";
 import Avatar from "@/components/ui/Avatar";
 
 export default function Topbar() {
@@ -39,9 +40,9 @@ export default function Topbar() {
 
         {open && (
           <div className="absolute right-0 mt-2 w-40 md:w-48 bg-white border border-neutral-200 rounded-card shadow-softHover z-50 overflow-hidden">
-            <a href="/dashboard/profile" className="block px-4 py-2 text-sm text-neutral-700 hover:bg-neutral-50">
-              Profile
-            </a>
+            <Link href="/dashboard/profile" onClick={() => setOpen(false)} className="block px-4 py-2 text-sm text-neutral-700 hover:bg-neutral-50">
+              My profile
+            </Link>
             <button
               onClick={() => signOut({ callbackUrl: "/auth/login" })}
               className="block w-full text-left px-4 py-2 text-sm text-danger-500 hover:bg-neutral-50"

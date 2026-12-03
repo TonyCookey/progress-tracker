@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSession, requireRole, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
+import { requireSession, requireRole, handleApiError, ApiError } from "@/lib/auth";
 import { updateGeneralSchema, toggleActiveSchema } from "@/lib/validation/general";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
@@ -79,29 +79,18 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
   }
 }
 
+// Admin edit. People edit their own account through /api/profile, which can't touch role/base.
 export async function PUT(req: Request, { params }: { params: { id: string } }) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(["SUPERADMIN"]);
     const data = parseOrThrow(updateGeneralSchema, await req.json());
 
     const existingGeneral = await prisma.user.findUnique({ where: { id: params.id } });
     if (!existingGeneral) {
       return NextResponse.json({ error: "General not found" }, { status: 404 });
     }
-    // Only SUPERADMIN or the general themselves may edit. A non-SUPERADMIN editing
-    // their own record cannot change role or baseId (privilege escalation guard) -
-    // those fields are silently pinned to their existing values.
-    const isSuperAdmin = session.user.role === "SUPERADMIN";
-    if (!isSuperAdmin && session.user.id !== params.id) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
-    if (isSuperAdmin) {
-      assertBaseAccess(session, existingGeneral.baseId);
-      assertBaseAccess(session, data.baseId);
-
-      if (session.user.id === params.id && data.role !== "SUPERADMIN") {
-        throw new ApiError(400, "You cannot remove your own SUPERADMIN role");
-      }
+    if (session.user.id === params.id && data.role !== "SUPERADMIN") {
+      throw new ApiError(400, "You cannot remove your own SUPERADMIN role");
     }
 
     const duplicate = await prisma.user.findFirst({
@@ -120,8 +109,8 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
         gender: data.gender,
         dateOfBirth: data.dateOfBirth ?? null,
         anniversaryDate: data.anniversaryDate ?? null,
-        role: isSuperAdmin ? data.role : existingGeneral.role,
-        baseId: isSuperAdmin ? data.baseId : existingGeneral.baseId,
+        role: data.role,
+        baseId: data.baseId,
       },
       select: safeUserSelect,
     });

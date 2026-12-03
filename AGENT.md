@@ -656,6 +656,18 @@ same `lib/` functions, so there's one source of truth for each query.
 - A teen's profile and form show household contacts instead of `guardianName/Phone` when the household has any. The guardian values stay saved and reappear if the household is removed (supersedes the S6 "show both" rule).
 - `POST /api/households/[id]/members` adds in bulk (managers only; `move: true` confirms moving). `AddMembersModal` is shared by platoons, squads and households.
 - Teen form options are limited to the chosen base via `forBase()`; platoon is optional there.
+
+### Dec 3 2026 — Monthly report redesign
+- `lib/reports/generatePptx.ts` = current layout (cover, Executive Summary, Sunday Service, Financial Summary, Victories/Challenges/Plans + Update). `legacyPptx.ts` only rebuilds reports whose `dataJson` snapshot has no `version: 2`. New archives use a `-v2` R2 key.
+- Always write files with `writePptx()` (strips the duplicate `<a:pPr>` pptxgenjs emits). Charts are drawn as shapes because phone/Mac previews don't show chart objects.
+- Rich text (`lib/richText.ts`, `components/ui/RichTextEditor.tsx`): paragraphs, lists, bold/italic/underline only; sanitised on save. Stored in `sundayTeaching` / `updateOnTeens`; older plain text still parses.
+- `executiveSummary`, `issues`, `description`, `alternativeChurches` are no longer written, and never cleared. Opening balance is required to generate and never carried over.
+- Average attendance = distinct teens per Sunday; Sundays with nobody marked present are left out.
+- The Report Template settings tab was removed (it never affected the report); its table and API remain.
+
+### Dec 3 2026 — Own profile
+- `GET/PUT /api/profile` is the only self-edit route; its schema has no role/base. Changing the email needs the current password and voids outstanding reset links.
+- `PUT /api/generals/[id]` is SUPERADMIN only. The session callback reloads name/email, so `useSession().update()` shows edits at once.
 - Leader accounts: `POST /api/generals` (Generals → Add general). `/auth/register` and its API are removed.
 - Photos: failures throw `PhotoUploadError`; the person is already saved, so never report "failed to create".
 

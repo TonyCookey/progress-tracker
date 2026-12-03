@@ -25,6 +25,11 @@ export async function POST(req: Request) {
       throw new ApiError(404, "Base not found");
     }
 
+    // Typed by the admin every month, never carried over, so it must be there.
+    if (draft?.openingBalance == null) {
+      throw new ApiError(400, "Enter the opening balance first", { openingBalance: ["Enter the opening balance (0 if there was none)"] });
+    }
+
     const buffer = await buildReportBuffer({ base, month, year, auto, draft });
 
     // Archiving to R2 is best-effort: if storage isn't configured or the upload fails,

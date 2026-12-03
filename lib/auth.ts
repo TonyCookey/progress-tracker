@@ -48,6 +48,9 @@ export const authOptions: NextAuthOptions = {
         // back to /dashboard, which redirects them to login again (loop).
         if (!user || user.deletedAt) return {} as typeof session;
         session.user.id = user.id;
+        // Fresh from the database, so a profile edit shows without signing in again.
+        session.user.name = user.name;
+        session.user.email = user.email;
         session.user.username = user.username;
         session.user.role = user.role;
         session.user.baseId = user.baseId;

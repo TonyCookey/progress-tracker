@@ -11,7 +11,7 @@ import { formatAge } from "@/lib/calculateAge";
 import EditGeneralModal from "@/components/generals/EditGeneralModal";
 import LineTrendChart from "@/components/charts/LineTrendChart";
 import StatTile from "@/components/charts/StatTile";
-import ChangePasswordModal from "@/components/auth/ChangePasswordModal";
+import LinkButton from "@/components/ui/LinkButton";
 import Card from "@/components/ui/Card";
 import Badge from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
@@ -49,7 +49,6 @@ export default function GeneralDetailsPage() {
   const { data: session } = useSession();
   const toast = useToast();
   const [general, setGeneral] = useState(null as General | null);
-  const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [confirm, confirmDialog] = useConfirm();
 
   async function fetchGeneral() {
@@ -65,18 +64,6 @@ export default function GeneralDetailsPage() {
       return;
     }
     setGeneral({ ...data, baseId: data.base?.id });
-  }
-
-  async function handlePasswordUpdate(oldPassword: string, newPassword: string) {
-    const res = await fetch(`/api/generals/${id}/change-password`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ oldPassword, newPassword }),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.message || "Failed to update password");
-    }
   }
 
   useEffect(() => {
@@ -235,9 +222,9 @@ export default function GeneralDetailsPage() {
 
       <div className="flex gap-4 justify-end">
         {session?.user?.id === general.id && (
-          <Button variant="secondary" onClick={() => setShowPasswordModal(true)}>
-            Change Password
-          </Button>
+          <LinkButton href="/dashboard/profile" variant="secondary">
+            Edit my profile
+          </LinkButton>
         )}
         {session?.user?.role === "SUPERADMIN" && (
           <>
@@ -250,7 +237,6 @@ export default function GeneralDetailsPage() {
       </div>
 
       {confirmDialog}
-      <ChangePasswordModal isOpen={showPasswordModal} onClose={() => setShowPasswordModal(false)} onSubmit={handlePasswordUpdate} />
     </div>
   );
 }
