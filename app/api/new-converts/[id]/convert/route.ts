@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSession, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
+import { requireRole, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { createTeenSchema } from "@/lib/validation/teen";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
@@ -8,7 +9,7 @@ import { assertGroupsInBase } from "@/lib/validateBaseRefs";
 
 export async function POST(req: Request, { params }: { params: { id: string } }) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
     const data = parseOrThrow(createTeenSchema, await req.json());
 
     const newConvert = await prisma.newConvert.findFirst({ where: { id: params.id, ...notDeleted(false) } });

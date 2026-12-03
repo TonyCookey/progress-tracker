@@ -1,27 +1,31 @@
 "use client";
 
 import { useState } from "react";
-import CreateGroupForm from "./CreateGroupForm";
+import { useRouter } from "next/navigation";
+import { PlusIcon } from "@heroicons/react/24/outline";
+import GroupForm from "./GroupForm";
 import Modal from "@/components/ui/Modal";
 import Button from "@/components/ui/Button";
 
-export default function CreateSquadModal({ bases, leaders, type }: { bases: any[]; leaders: any[]; type: string }) {
+export default function CreateGroupModal({ type }: { type: "PLATOON" | "SQUAD" }) {
   const [isOpen, setIsOpen] = useState(false);
-
-  function closeModal() {
-    setIsOpen(false);
-  }
-
-  function openModal() {
-    setIsOpen(true);
-  }
+  const router = useRouter();
+  const noun = type === "PLATOON" ? "platoon" : "squad";
 
   return (
     <>
-      <Button onClick={openModal}>+ Create {type === "PLATOON" ? "Platoon" : "Squad"}</Button>
-
-      <Modal isOpen={isOpen} onClose={closeModal} title={`Create New ${type === "PLATOON" ? "Platoon" : "Squad"}`} size="lg">
-        <CreateGroupForm bases={bases} leaders={leaders} type={type} onClose={closeModal} />
+      <Button onClick={() => setIsOpen(true)} leftIcon={<PlusIcon className="h-4 w-4" />}>
+        Create {noun}
+      </Button>
+      <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title={`Create ${noun}`} size="lg">
+        <GroupForm
+          type={type}
+          onCancel={() => setIsOpen(false)}
+          onSuccess={() => {
+            setIsOpen(false);
+            router.refresh();
+          }}
+        />
       </Modal>
     </>
   );

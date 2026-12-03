@@ -1,99 +1,56 @@
 "use client";
 
-import { useForm, Controller } from "react-hook-form";
-import { useState, useEffect } from "react";
-import Select from "react-select";
+import { useForm } from "react-hook-form";
+import { useState } from "react";
 import CreateImageField from "../input/CreateImageField";
-import { uploadPersonImage } from "@/lib/uploadImage";
-import Input from "@/components/ui/Input";
-import UISelect, { selectStyles } from "@/components/ui/Select";
-import Button from "@/components/ui/Button";
+import { photoErrorMessage, uploadPersonImage } from "@/lib/uploadImage";
+import { applyFieldErrors, readApiError } from "@/lib/apiErrors";
+import { FormActions, FormBody } from "@/components/ui/Form";
 import { useToast } from "@/components/ui/Toast";
+import LieutenantFormFields, { TEEN_FORM_FIELDS, TeenFormValues, useTeenFormOptions } from "./LieutenantFormFields";
 
-type FormData = {
-  name: string;
-  gender: string;
-  dateOfBirth: string;
-  baseId: string;
-  groupId: string;
-  squadIds: string[];
-  householdId: string;
-  phone: string;
-  address: string;
-  school: string;
-  guardianName: string;
-  guardianPhone: string;
-  dateJoined: string;
-  status: string;
-  rank: string;
-};
-type Option = {
-  id: string;
-  name: string;
-};
-type SquadOption = {
-  value: string;
-  label: string;
-};
+const STATUS_OPTIONS = [
+  { value: "ACTIVE", label: "Active" },
+  { value: "INACTIVE", label: "Inactive" },
+  { value: "LEFT", label: "Left" },
+];
 
-export default function CreateLieutenantForm({ onSuccess }: { onSuccess: () => void }) {
-  const { register, handleSubmit, reset, control } = useForm<FormData>();
+export default function CreateLieutenantForm({ onSuccess, onCancel }: { onSuccess: () => void; onCancel?: () => void }) {
+  const form = useForm<TeenFormValues>({ defaultValues: { gender: "Male", rank: "LIEUTENANT", status: "ACTIVE", squadIds: [] } });
+  const { handleSubmit, reset, setError } = form;
   const toast = useToast();
+  const options = useTeenFormOptions();
   const [loading, setLoading] = useState(false);
-  const [bases, setBases] = useState<Option[]>([]);
-  const [squads, setSquads] = useState<Option[]>([]);
-  const [platoons, setPlatoons] = useState<Option[]>([]);
-  const [households, setHouseholds] = useState<Option[]>([]);
   const [imageFile, setImageFile] = useState<File | null>(null);
 
-  useEffect(() => {
-    const fetchBases = async () => {
-      const res = await fetch("/api/bases");
-      const data = await res.json();
-      setBases(data);
-    };
-    const fetchSquads = async () => {
-      const res = await fetch("/api/groups?type=SQUAD");
-      const data = await res.json();
-      setSquads(data);
-    };
-    const fetchPlatoons = async () => {
-      const res = await fetch("/api/groups?type=PLATOON");
-      const data = await res.json();
-      setPlatoons(data);
-    };
-    const fetchHouseholds = async () => {
-      const res = await fetch("/api/households");
-      const data = await res.json();
-      setHouseholds(data);
-    };
-
-    fetchBases();
-    fetchSquads();
-    fetchPlatoons();
-    fetchHouseholds();
-  }, []);
-
-  const onSubmit = async (data: FormData) => {
+  const onSubmit = async ({ platoon, ...data }: TeenFormValues) => {
     setLoading(true);
     try {
       const res = await fetch("/api/lieutenants", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...data, householdId: data.householdId || null }),
+        // createTeenSchema takes the platoon as `groupId`.
+        body: JSON.stringify({ ...data, groupId: platoon || null, householdId: data.householdId || null }),
       });
       if (!res.ok) {
-        const text = await res.text();
-        console.error("Failed to create lieutenant", res.status, res.statusText, text);
-        toast.error(`Failed to create lieutenant: ${res.status} ${res.statusText} - ${text}`);
+        const { message, fieldErrors } = await readApiError(res, "Failed to create lieutenant");
+        const fieldMessage = applyFieldErrors(setError, fieldErrors, TEEN_FORM_FIELDS, { groupId: "platoon" });
+        toast.error(fieldMessage ? "Please fix the highlighted fields." : message);
         return;
       }
 
       const lieutenant = await res.json();
-
-      // Only attempt to upload if we have an image and a lieutenant ID
       if (imageFile && lieutenant.id) {
-        await uploadPersonImage(imageFile, "teen", lieutenant.id);
+        try {
+          await uploadPersonImage(imageFile, "teen", lieutenant.id);
+        } catch (err) {
+          console.error("Photo upload failed", err);
+          toast.error(`Lieutenant created, but the photo was not added. ${photoErrorMessage(err)} Edit the lieutenant to try the photo again.`);
+          // Already saved: close the form so a second submit can't create a duplicate.
+          reset();
+          onSuccess();
+          return;
+        }
       }
       reset();
       toast.success("Lieutenant created successfully");
@@ -105,101 +62,13 @@ export default function CreateLieutenantForm({ onSuccess }: { onSuccess: () => v
       setLoading(false);
     }
   };
-  const squadOptions: SquadOption[] = squads.map((s) => ({ value: s.id, label: s.name }));
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="mt-4 max-h-[70vh] overflow-y-auto pr-1">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <Input label="Full Name" {...register("name", { required: true })} />
-
-        <UISelect label="Gender" {...register("gender")}>
-          <option value="Male">Male</option>
-          <option value="Female">Female</option>
-        </UISelect>
-
-        <Input label="Date of Birth" type="date" {...register("dateOfBirth", { required: true })} />
-
-        <UISelect label="Rank" {...register("rank")} defaultValue="LIEUTENANT">
-          <option value="LIEUTENANT">Lieutenant</option>
-          <option value="CAPTAIN">Captain</option>
-        </UISelect>
-
-        <UISelect label="Base" {...register("baseId", { required: true })}>
-          <option value="">Select a base</option>
-          {bases.map((base) => (
-            <option key={base.id} value={base.id}>
-              {base.name}
-            </option>
-          ))}
-        </UISelect>
-
-        <UISelect label="Platoon" {...register("groupId", { required: true })}>
-          <option value="">Select a Platoon</option>
-          {platoons.map((platoon) => (
-            <option key={platoon.id} value={platoon.id}>
-              {platoon.name}
-            </option>
-          ))}
-        </UISelect>
-
-        <div>
-          <label className="block text-sm font-medium text-neutral-700 mb-1">Squads</label>
-          <Controller
-            name="squadIds"
-            control={control}
-            render={({ field }) => (
-              <Select<SquadOption, true>
-                {...field}
-                isMulti
-                options={squadOptions}
-                className="react-select-container"
-                classNamePrefix="react-select"
-                styles={selectStyles}
-                value={squadOptions.filter((opt) => field.value?.includes(opt.value))}
-                onChange={(selected) => field.onChange(selected.map((opt) => opt.value))}
-                onBlur={field.onBlur}
-              />
-            )}
-          />
-        </div>
-
-        <UISelect label="Household" {...register("householdId")}>
-          <option value="">No household</option>
-          {households.map((household) => (
-            <option key={household.id} value={household.id}>
-              {household.name}
-            </option>
-          ))}
-        </UISelect>
-
-        <Input label="Phone" {...register("phone")} />
-
-        <Input label="Address" {...register("address")} />
-
-        <Input label="School" {...register("school")} />
-
-        <Input label="Date Joined" type="date" {...register("dateJoined")} />
-
-        <Input label="Guardian Name" {...register("guardianName")} />
-
-        <Input label="Guardian Phone" {...register("guardianPhone")} />
-
-        <UISelect label="Status" {...register("status")} defaultValue="ACTIVE">
-          <option value="ACTIVE">Active</option>
-          <option value="INACTIVE">Inactive</option>
-          <option value="LEFT">Left</option>
-        </UISelect>
-
-        <div className="md:col-span-2">
-          <div className="mt-6">
-            <CreateImageField onFileChange={setImageFile} />
-          </div>
-        </div>
-      </div>
-
-      <Button type="submit" className="w-full mt-4" isLoading={loading}>
-        {loading ? "Creating..." : "Create Lieutenant"}
-      </Button>
+    <form onSubmit={handleSubmit(onSubmit)} noValidate>
+      <FormBody>
+        <LieutenantFormFields form={form} options={options} statusOptions={STATUS_OPTIONS} photo={<CreateImageField onFileChange={setImageFile} />} />
+      </FormBody>
+      <FormActions sticky onCancel={onCancel} isSubmitting={loading} submitLabel="Create lieutenant" submittingLabel="Creating…" />
     </form>
   );
 }

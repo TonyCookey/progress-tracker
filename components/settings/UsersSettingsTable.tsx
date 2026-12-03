@@ -1,5 +1,6 @@
 "use client";
 
+import { roleLabel } from "@/lib/roles";
 import { useEffect, useState } from "react";
 import LoadingSpinner from "../common/LoadingSpinner";
 import EditGeneralModal from "../generals/EditGeneralModal";
@@ -8,8 +9,11 @@ import Badge from "@/components/ui/Badge";
 import Pagination from "@/components/ui/Pagination";
 import { Table, TableCell, TableContainer, TableHead, TableHeaderCell, TableRow } from "@/components/ui/Table";
 import { useToast } from "@/components/ui/Toast";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import Modal from "@/components/ui/Modal";
 import Button from "@/components/ui/Button";
+import ActionMenu from "@/components/ui/ActionMenu";
+import { ArrowPathIcon, EnvelopeIcon, KeyIcon, LinkIcon, NoSymbolIcon } from "@heroicons/react/24/outline";
 
 interface General {
   id: string;
@@ -21,6 +25,7 @@ interface General {
   base: { name: string };
 }
 
+
 export default function UsersSettingsTable() {
   const toast = useToast();
   const [generals, setGenerals] = useState<General[]>([]);
@@ -30,6 +35,7 @@ export default function UsersSettingsTable() {
   const [actioningId, setActioningId] = useState<string | null>(null);
   // What to show the admin after creating a temp password / reset link, so they can share it.
   const [shareInfo, setShareInfo] = useState<{ title: string; name: string; secret: string; message: string } | null>(null);
+  const [confirm, confirmDialog] = useConfirm();
   const [bulkConfirm, setBulkConfirm] = useState(false);
 
   // `silent` refreshes in place (no spinner) so open modals aren't unmounted.
@@ -61,18 +67,22 @@ export default function UsersSettingsTable() {
         body: JSON.stringify({ active: !!general.deletedAt }),
       });
       if (!res.ok) {
-        const text = await res.text();
-        toast.error(`Failed to update status: ${res.status} ${res.statusText} - ${text}`);
+        toast.error(await errorMessage(res));
         return;
       }
-      toast.success("Status updated successfully");
+      toast.success(general.deletedAt ? `${general.name} can sign in again` : `${general.name} can no longer sign in`);
       fetchGenerals(page);
     } catch (err) {
-      toast.error("Failed to update status");
+      toast.error("Couldn't update the account");
       console.error("Failed to update status", err);
     } finally {
       setActioningId(null);
     }
+  };
+
+  const askToggle = async (general: General) => {
+    if (!general.deletedAt && !(await confirm({ title: `Deactivate ${general.name}?`, description: "They won't be able to sign in. You can reactivate the account later.", confirmLabel: "Deactivate", tone: "danger" }))) return;
+    toggleActive(general);
   };
 
   const loginUrl = typeof window !== "undefined" ? `${window.location.origin}/auth/login` : "/auth/login";
@@ -146,31 +156,49 @@ export default function UsersSettingsTable() {
     fetchGenerals(page, true);
   };
 
-  const actionButtons = (general: General, mobile = false) => {
-    const cls = `${mobile ? "min-h-11 md:min-h-0 " : ""}px-3 py-1 rounded-pill text-sm disabled:opacity-50`;
-    const busy = actioningId === general.id;
-    return (
-      <>
-        <EditGeneralModal general={general} onSuccess={() => fetchGenerals(page)} />
-        <button onClick={() => toggleActive(general)} disabled={busy} className={`${cls} bg-warning-50 text-warning-700 hover:bg-warning-50/70`}>
-          {general.deletedAt ? "Activate" : "Deactivate"}
-        </button>
-        {!general.deletedAt && (
-          <>
-            <button onClick={() => tempPassword(general)} disabled={busy} className={`${cls} bg-accent-50 text-accent-700 hover:bg-accent-100`} title="Create a one-time password to share; they must change it at sign-in">
-              Temp password
-            </button>
-            <button onClick={() => resetLink(general)} disabled={busy} className={`${cls} bg-accent-50 text-accent-700 hover:bg-accent-100`} title="Get a 72-hour link to share on WhatsApp/SMS">
-              Copy reset link
-            </button>
-            <button onClick={() => emailReset(general)} disabled={busy} className={`${cls} text-neutral-600 hover:bg-neutral-100`} title="Needs an email provider (Resend) configured">
-              Email reset
-            </button>
-          </>
-        )}
-      </>
-    );
-  };
+  const actionMenu = (general: General) => (
+    <ActionMenu
+      label={`Actions for ${general.name}`}
+      disabled={actioningId === general.id}
+      items={[
+        {
+          label: "Temporary password",
+          description: "One-time password to share; they choose their own at sign-in",
+          icon: KeyIcon,
+          onClick: () => tempPassword(general),
+          hidden: !!general.deletedAt,
+        },
+        {
+          label: "Copy reset link",
+          description: "72-hour link for WhatsApp/SMS. Cancels older links.",
+          icon: LinkIcon,
+          onClick: () => resetLink(general),
+          hidden: !!general.deletedAt,
+        },
+        {
+          label: "Email reset link",
+          description: "Needs an email provider (Resend)",
+          icon: EnvelopeIcon,
+          onClick: () => emailReset(general),
+          hidden: !!general.deletedAt,
+        },
+        {
+          label: general.deletedAt ? "Reactivate account" : "Deactivate account",
+          icon: general.deletedAt ? ArrowPathIcon : NoSymbolIcon,
+          tone: general.deletedAt ? "default" : "warning",
+          onClick: () => askToggle(general),
+          separated: !general.deletedAt,
+        },
+      ]}
+    />
+  );
+
+  const rowActions = (general: General) => (
+    <div className="flex items-center justify-end gap-2">
+      <EditGeneralModal general={general} onSuccess={() => fetchGenerals(page)} />
+      {actionMenu(general)}
+    </div>
+  );
 
   const statusBadge = (general: General) => (
     <div className="flex flex-wrap gap-1">
@@ -185,20 +213,19 @@ export default function UsersSettingsTable() {
     <Card>
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4 pb-4 border-b border-neutral-100">
         <p className="text-sm text-neutral-500 max-w-2xl">
-          No email provider? Use <strong>Temp password</strong> or <strong>Copy reset link</strong> and send it on WhatsApp. People with a temporary password
+          No email provider? Use <strong>Temporary password</strong> or <strong>Copy reset link</strong> and send it on WhatsApp. People with a temporary password
           are asked to choose their own the moment they sign in.
         </p>
-        <Button variant="secondary" size="sm" onClick={() => setBulkConfirm(true)}>
+        <Button variant="secondary" size="sm" className="shrink-0" onClick={() => setBulkConfirm(true)}>
           Ask everyone to set a new password
         </Button>
       </div>
       {/* Desktop Table */}
-      <TableContainer className="hidden md:block border-0 shadow-none">
+      <TableContainer className="hidden lg:block border-0 shadow-none">
         <Table>
           <TableHead>
             <TableRow>
               <TableHeaderCell>Name</TableHeaderCell>
-              <TableHeaderCell>Email</TableHeaderCell>
               <TableHeaderCell>Base</TableHeaderCell>
               <TableHeaderCell>Role</TableHeaderCell>
               <TableHeaderCell>Status</TableHeaderCell>
@@ -208,13 +235,17 @@ export default function UsersSettingsTable() {
           <tbody>
             {generals.map((general) => (
               <TableRow key={general.id}>
-                <TableCell className="font-medium text-neutral-900">{general.name}</TableCell>
-                <TableCell>{general.email}</TableCell>
+                <TableCell className="max-w-[18rem]">
+                  <div className="font-medium text-neutral-900 truncate">{general.name}</div>
+                  <div className="text-xs text-neutral-500 truncate" title={general.email}>
+                    {general.email}
+                  </div>
+                </TableCell>
                 <TableCell>{general.base?.name ?? "-"}</TableCell>
-                <TableCell>{general.role}</TableCell>
+                <TableCell className="whitespace-nowrap">{roleLabel(general.role)}</TableCell>
                 <TableCell>{statusBadge(general)}</TableCell>
-                <TableCell className="text-right whitespace-nowrap">
-                  <div className="inline-flex flex-wrap justify-end gap-2">{actionButtons(general)}</div>
+                <TableCell className="text-right whitespace-nowrap w-px">
+                  {rowActions(general)}
                 </TableCell>
               </TableRow>
             ))}
@@ -222,25 +253,19 @@ export default function UsersSettingsTable() {
         </Table>
       </TableContainer>
       {/* Mobile Cards */}
-      <div className="md:hidden space-y-4">
+      <div className="lg:hidden grid gap-3 sm:grid-cols-2">
         {generals.map((general) => (
           <Card key={general.id} padded className="p-4 flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2 mb-1">
               <span className="font-medium text-sm break-words leading-snug text-neutral-900">{general.name}</span>
               {statusBadge(general)}
             </div>
-            <div className="flex flex-wrap gap-4 text-sm mb-2 text-neutral-600">
-              <div>
-                <span className="font-semibold text-neutral-700">Email:</span> {general.email}
-              </div>
-              <div>
-                <span className="font-semibold text-neutral-700">Base:</span> {general.base?.name ?? "-"}
-              </div>
-              <div>
-                <span className="font-semibold text-neutral-700">Role:</span> {general.role}
-              </div>
+            <div className="text-sm text-neutral-500 break-all">{general.email}</div>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-neutral-600">
+              <span>{general.base?.name ?? "No base"}</span>
+              <span>{roleLabel(general.role)}</span>
             </div>
-            <div className="flex flex-wrap items-center gap-2 mt-2">{actionButtons(general, true)}</div>
+            <div className="mt-1 flex justify-end">{rowActions(general)}</div>
           </Card>
         ))}
       </div>
@@ -251,6 +276,7 @@ export default function UsersSettingsTable() {
           <div className="space-y-4">
             <p className="text-sm text-neutral-600">
               For <strong>{shareInfo.name}</strong>. This is shown only once - copy it now.
+              {shareInfo.title === "Password reset link" && " Creating another link later cancels this one, so send only the newest."}
             </p>
             <div className="flex items-center gap-2">
               <code className="flex-1 rounded-lg bg-neutral-100 px-3 py-2 text-sm break-all">{shareInfo.secret}</code>
@@ -291,6 +317,7 @@ export default function UsersSettingsTable() {
           <Button onClick={requireAll}>Yes, ask everyone</Button>
         </div>
       </Modal>
+      {confirmDialog}
     </Card>
   );
 }

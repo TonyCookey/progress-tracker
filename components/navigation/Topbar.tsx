@@ -3,6 +3,7 @@
 import { useSession, signOut } from "next-auth/react";
 import { useState, useRef, useEffect } from "react";
 import { ChevronDownIcon } from "@heroicons/react/24/solid";
+import Link from "next/link";
 import Avatar from "@/components/ui/Avatar";
 
 export default function Topbar() {
@@ -22,7 +23,7 @@ export default function Topbar() {
   }, []);
 
   return (
-    <div className="fixed top-0 left-0 md:left-64 right-0 h-16 bg-white border-b border-neutral-200 pl-16 pr-4 md:px-6 flex items-center justify-between z-20 transition-all">
+    <div className="fixed top-0 left-0 lg:left-64 right-0 h-16 bg-white/90 backdrop-blur border-b border-neutral-200 pl-16 pr-4 lg:px-6 flex items-center justify-between z-20 transition-all">
       <div className="flex-1 flex items-center min-w-0 h-full">
         <h1 className="text-sm md:text-base font-semibold text-neutral-900 truncate">David&apos;s Army - Raising Giant Killers!</h1>
       </div>
@@ -39,9 +40,9 @@ export default function Topbar() {
 
         {open && (
           <div className="absolute right-0 mt-2 w-40 md:w-48 bg-white border border-neutral-200 rounded-card shadow-softHover z-50 overflow-hidden">
-            <a href="/dashboard/profile" className="block px-4 py-2 text-sm text-neutral-700 hover:bg-neutral-50">
-              Profile
-            </a>
+            <Link href="/dashboard/profile" onClick={() => setOpen(false)} className="block px-4 py-2 text-sm text-neutral-700 hover:bg-neutral-50">
+              My profile
+            </Link>
             <button
               onClick={() => signOut({ callbackUrl: "/auth/login" })}
               className="block w-full text-left px-4 py-2 text-sm text-danger-500 hover:bg-neutral-50"

@@ -3,9 +3,11 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import { compare } from "bcrypt";
 import { NextResponse } from "next/server";
-import { UserRole } from "@prisma/client";
+import { redirect } from "next/navigation";
+import { Prisma, UserRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getServerSession } from "next-auth";
+import { findUserByEmail } from "@/lib/users";
 
 export const authOptions: NextAuthOptions = {
   adapter: PrismaAdapter(prisma),
@@ -19,9 +21,7 @@ export const authOptions: NextAuthOptions = {
       async authorize(credentials) {
         if (!credentials?.email || !credentials?.password) return null;
 
-        const user = await prisma.user.findUnique({
-          where: { email: credentials.email },
-        });
+        const user = await findUserByEmail(credentials.email);
 
         if (!user || !user.password || user.deletedAt) return null;
 
@@ -42,13 +42,19 @@ export const authOptions: NextAuthOptions = {
     async session({ session, token }) {
       if (token?.sub) {
         const user = await prisma.user.findUnique({ where: { id: token.sub } });
-        if (user) {
-          session.user.id = user.id;
-          session.user.username = user.username;
-          session.user.role = user.role;
-          session.user.baseId = user.baseId;
-          session.user.mustChangePassword = user.mustChangePassword;
-        }
+        // A deactivated or deleted user's JWT stays valid for up to 30 days. Hand back an
+        // empty session so useSession() reports "unauthenticated" and getServerSession()
+        // returns null — otherwise the login page's GuestOnly would bounce them straight
+        // back to /dashboard, which redirects them to login again (loop).
+        if (!user || user.deletedAt) return {} as typeof session;
+        session.user.id = user.id;
+        // Fresh from the database, so a profile edit shows without signing in again.
+        session.user.name = user.name;
+        session.user.email = user.email;
+        session.user.username = user.username;
+        session.user.role = user.role;
+        session.user.baseId = user.baseId;
+        session.user.mustChangePassword = user.mustChangePassword;
       }
       return session;
     },
@@ -57,6 +63,28 @@ export const authOptions: NextAuthOptions = {
 
 export function getSession() {
   return getServerSession(authOptions);
+}
+
+/**
+ * Server-component equivalent of `requireSession()`: the session only if its user still
+ * exists and is not deactivated, with a fresh `mustChangePassword`. Returns null otherwise
+ * (the dashboard layout/pages redirect to /auth/login on null). Use this in server pages
+ * instead of `getSession()`, which trusts the JWT alone.
+ */
+export async function getActiveSession(): Promise<Session | null> {
+  const session = await getSession();
+  if (!session?.user?.id) return null;
+  const user = await prisma.user.findUnique({ where: { id: session.user.id }, select: { deletedAt: true, mustChangePassword: true } });
+  if (!user || user.deletedAt) return null;
+  session.user.mustChangePassword = user.mustChangePassword;
+  return session;
+}
+
+/** Server pages: the active session, or a redirect to /auth/login (deactivated/missing user). */
+export async function requirePageSession(): Promise<Session> {
+  const session = await getActiveSession();
+  if (!session) redirect("/auth/login");
+  return session;
 }
 
 export class ApiError extends Error {
@@ -80,6 +108,11 @@ export function handleApiError(error: unknown) {
     );
   }
 
+  // Record-not-found from update/delete on a missing id (e.g. DELETE /api/x/<bad id>).
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+    return NextResponse.json({ error: "Not found", message: "Not found" }, { status: 404 });
+  }
+
   console.error("[API_ERROR]", error);
   return NextResponse.json({ error: "Internal Server Error", message: "Internal Server Error" }, { status: 500 });
 }
@@ -89,7 +122,8 @@ export function handleApiError(error: unknown) {
 // "set your own password" screen is a real block, not just a cover over the dashboard.
 export async function requireSession({ allowPendingPasswordChange = false } = {}): Promise<Session> {
   const session = await getSession();
-  if (!session?.user) {
+  // A token whose user no longer resolves carries no id — reject it before Prisma does (500).
+  if (!session?.user?.id) {
     throw new ApiError(401, "Unauthorized");
   }
 

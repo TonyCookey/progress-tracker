@@ -7,7 +7,8 @@ export async function compressImage(file: File): Promise<File> {
     maxWidthOrHeight: 800,
     fileType: "image/jpeg",
     initialQuality: 0.8,
-    useWebWorker: true,
+    // The worker loads its script from a third-party CDN; not worth depending on for 800px.
+    useWebWorker: false,
   };
 
   const compressedFile = await imageCompression(file, options);

@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useMemo, useState, ReactNode } from "react";
 import clsx from "clsx";
+import { CheckCircleIcon, ExclamationCircleIcon, InformationCircleIcon, XMarkIcon } from "@heroicons/react/24/outline";
 
 type ToastTone = "success" | "error" | "info";
 type ToastItem = { id: number; message: string; tone: ToastTone };
@@ -19,6 +20,8 @@ const toneClasses: Record<ToastTone, string> = {
   error: "bg-danger-50 text-danger-700",
   info: "bg-neutral-100 text-neutral-700",
 };
+
+const icons = { success: CheckCircleIcon, error: ExclamationCircleIcon, info: InformationCircleIcon };
 
 let nextToastId = 0;
 
@@ -50,27 +53,19 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2 w-[calc(100%-2rem)] max-w-sm">
-        {toasts.map((t) => (
-          <div
-            key={t.id}
-            role="alert"
-            className={clsx(
-              "flex items-start justify-between gap-3 rounded-card px-4 py-3 text-sm shadow-softHover",
-              toneClasses[t.tone],
-            )}
-          >
-            <span className="flex-1">{t.message}</span>
-            <button
-              type="button"
-              onClick={() => dismiss(t.id)}
-              className="shrink-0 text-current opacity-60 hover:opacity-100"
-              aria-label="Dismiss"
-            >
-              ✕
-            </button>
-          </div>
-        ))}
+      <div className="fixed right-4 top-4 z-[100] flex flex-col gap-2 w-[calc(100%-2rem)] max-w-sm">
+        {toasts.map((t) => {
+          const Icon = icons[t.tone];
+          return (
+            <div key={t.id} role={t.tone === "error" ? "alert" : "status"} className={clsx("flex items-start gap-3 rounded-card px-4 py-3 text-sm shadow-softHover", toneClasses[t.tone])}>
+              <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 flex-1 break-words">{t.message}</span>
+              <button type="button" onClick={() => dismiss(t.id)} className="-m-1 shrink-0 rounded-md p-1 opacity-60 hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-current" aria-label="Dismiss">
+                <XMarkIcon className="h-4 w-4" />
+              </button>
+            </div>
+          );
+        })}
       </div>
     </ToastContext.Provider>
   );

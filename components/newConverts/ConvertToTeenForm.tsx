@@ -1,163 +1,110 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
-import { useState, useEffect } from "react";
-import { useSession } from "next-auth/react";
+import { useBases } from "@/lib/hooks/useBases";
 import { useSyncSelectValue } from "@/lib/hooks/useSyncSelectValue";
+import { applyFieldErrors, readApiError } from "@/lib/apiErrors";
 import Input from "@/components/ui/Input";
 import Select from "@/components/ui/Select";
-import Button from "@/components/ui/Button";
+import { FormActions, FormBody, FormSection } from "@/components/ui/Form";
 import { useToast } from "@/components/ui/Toast";
+import type { NewConvert } from "./NewConvertForm";
 
-type FormData = {
-  name: string;
-  gender: string;
-  dateOfBirth: string;
-  baseId: string;
-  rank: string;
-  groupId: string;
-};
+type FormValues = { name: string; gender: string; dateOfBirth: string; baseId: string; rank: string; groupId: string };
+const FIELDS = ["name", "gender", "dateOfBirth", "baseId", "rank", "groupId"] as const;
 
-type Option = { id: string; name: string };
-
-type NewConvertDetail = {
-  id: string;
-  name: string;
-  gender: string | null;
-  phone: string | null;
-  dateOfBirth: string | null;
-  baseId: string | null;
-  date: string;
-  activityId: string | null;
-  invitedBy: string | null;
-  followedUp: boolean;
-  notes: string | null;
-};
-
-function toDateInput(value: string | null | undefined) {
-  return value ? value.slice(0, 10) : "";
-}
-
-export default function ConvertToTeenForm({ newConvert, onSuccess }: { newConvert: NewConvertDetail; onSuccess: () => void }) {
-  const { data: session } = useSession();
-  const isSuperAdmin = session?.user?.role === "SUPERADMIN";
+export default function ConvertToTeenForm({ newConvert, onSuccess, onCancel }: { newConvert: NewConvert; onSuccess: () => void; onCancel: () => void }) {
+  const toast = useToast();
+  const { bases, isSuperAdmin, ownBaseId } = useBases();
+  const [platoons, setPlatoons] = useState<{ id: string; name: string; baseId: string }[]>([]);
+  const initialBase = newConvert.baseId ?? ownBaseId;
   const {
     register,
     handleSubmit,
+    setError,
     setValue,
-    formState: { errors },
-  } = useForm<FormData>({
+    watch,
+    formState: { errors, isSubmitting },
+  } = useForm<FormValues>({
     defaultValues: {
       name: newConvert.name,
       gender: newConvert.gender ?? "",
-      dateOfBirth: toDateInput(newConvert.dateOfBirth),
-      baseId: newConvert.baseId ?? session?.user?.baseId ?? "",
+      dateOfBirth: newConvert.dateOfBirth?.slice(0, 10) ?? "",
+      baseId: initialBase,
       rank: "LIEUTENANT",
       groupId: "",
     },
   });
-  const toast = useToast();
-  const [loading, setLoading] = useState(false);
-  const [bases, setBases] = useState<Option[]>([]);
-  const [platoons, setPlatoons] = useState<Option[]>([]);
+  useSyncSelectValue(bases, setValue, "baseId", initialBase);
+  const baseId = isSuperAdmin ? watch("baseId") : ownBaseId;
 
   useEffect(() => {
-    if (isSuperAdmin) {
-      fetch("/api/bases")
-        .then((res) => res.json())
-        .then(setBases);
-    }
     fetch("/api/groups?type=PLATOON")
-      .then((res) => res.json())
-      .then(setPlatoons);
-  }, [isSuperAdmin]);
+      .then((res) => (res.ok ? res.json() : []))
+      .then(setPlatoons)
+      .catch(() => {});
+  }, []);
 
-  useSyncSelectValue(bases, setValue, "baseId", newConvert.baseId ?? session?.user?.baseId ?? "");
-
-  const onSubmit = async (data: FormData) => {
-    setLoading(true);
+  const onSubmit = async (data: FormValues) => {
     try {
-      const baseId = isSuperAdmin ? data.baseId : (session?.user?.baseId ?? data.baseId);
-
       const res = await fetch(`/api/new-converts/${newConvert.id}/convert`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: data.name,
-          gender: data.gender,
-          dateOfBirth: data.dateOfBirth,
-          baseId,
-          rank: data.rank,
-          groupId: data.groupId || undefined,
-        }),
+        body: JSON.stringify({ ...data, baseId, groupId: data.groupId || undefined }),
       });
       if (!res.ok) {
-        const text = await res.text();
-        if (res.status === 409) {
-          toast.error("This new convert has already been converted to a teen");
-        } else {
-          toast.error(`Failed to convert to teen: ${res.status} ${res.statusText} - ${text}`);
-        }
+        const { message, fieldErrors } = await readApiError(res, "Couldn't create the lieutenant");
+        const shown = applyFieldErrors(setError, fieldErrors, FIELDS);
+        toast.error(res.status === 409 ? "They've already been added as a lieutenant." : shown ? "Please fix the highlighted fields." : message);
         return;
       }
-
-      toast.success("Teen created and linked successfully");
+      toast.success("Lieutenant created and linked");
       onSuccess();
-    } finally {
-      setLoading(false);
+    } catch {
+      toast.error("Couldn't reach the server. Try again.");
     }
   };
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="mt-4">
-      <p className="text-sm text-neutral-500 mb-4">
-        Creates a new Teen record from this New Convert&apos;s details, and marks the New Convert as having become a teen.
-      </p>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <Input label="Full Name" {...register("name", { required: true })} error={errors.name && "This field is required"} />
-
-        <Select label="Gender" {...register("gender", { required: true })} error={errors.gender && "This field is required"}>
-          <option value="">Select</option>
-          <option value="Male">Male</option>
-          <option value="Female">Female</option>
-        </Select>
-
-        <Input
-          label="Date of Birth"
-          type="date"
-          {...register("dateOfBirth", { required: true })}
-          error={errors.dateOfBirth && "This field is required"}
-        />
-
-        <Select label="Rank" {...register("rank", { required: true })} error={errors.rank && "This field is required"}>
-          <option value="LIEUTENANT">Lieutenant</option>
-          <option value="CAPTAIN">Captain</option>
-        </Select>
-
-        {isSuperAdmin && (
-          <Select label="Base" {...register("baseId", { required: true })} error={errors.baseId && "This field is required"}>
-            <option value="">Select a base</option>
-            {bases.map((base) => (
-              <option key={base.id} value={base.id}>
-                {base.name}
-              </option>
-            ))}
+    <form onSubmit={handleSubmit(onSubmit)} noValidate>
+      <p className="mb-5 text-sm text-neutral-600">Adds them to the roster and links the two records.</p>
+      <FormBody>
+        <FormSection>
+          <Input label="Full name" isRequired error={errors.name?.message} {...register("name", { validate: (v) => !!v.trim() || "Name is required" })} />
+          <Select label="Gender" isRequired error={errors.gender?.message} {...register("gender", { required: "Gender is required" })}>
+            <option value="">Select</option>
+            <option value="Male">Male</option>
+            <option value="Female">Female</option>
           </Select>
-        )}
-
-        <Select label="Platoon" {...register("groupId")}>
-          <option value="">No platoon yet</option>
-          {platoons.map((platoon) => (
-            <option key={platoon.id} value={platoon.id}>
-              {platoon.name}
-            </option>
-          ))}
-        </Select>
-      </div>
-
-      <Button type="submit" className="w-full mt-4" isLoading={loading}>
-        {loading ? "Converting..." : "Create Teen & Link"}
-      </Button>
+          <Input label="Date of birth" type="date" isRequired error={errors.dateOfBirth?.message} {...register("dateOfBirth", { required: "Date of birth is required" })} />
+          <Select label="Rank" isRequired error={errors.rank?.message} {...register("rank")}>
+            <option value="LIEUTENANT">Lieutenant</option>
+            <option value="CAPTAIN">Captain</option>
+          </Select>
+          {isSuperAdmin && (
+            <Select label="Base" isRequired error={errors.baseId?.message} {...register("baseId", { required: "Base is required", onChange: () => setValue("groupId", "") })}>
+              <option value="">Select a base</option>
+              {bases.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </Select>
+          )}
+          <Select label="Platoon" error={errors.groupId?.message} {...register("groupId")}>
+            <option value="">No platoon yet</option>
+            {platoons
+              .filter((p) => p.baseId === baseId)
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+          </Select>
+        </FormSection>
+      </FormBody>
+      <FormActions sticky onCancel={onCancel} isSubmitting={isSubmitting} submitLabel="Create lieutenant" submittingLabel="Creating…" />
     </form>
   );
 }

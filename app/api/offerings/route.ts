@@ -1,16 +1,19 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSession, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
+import { requireRole, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { createOfferingSchema } from "@/lib/validation/offering";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
+import { readScope, listBaseId, allowArchived } from "@/lib/access";
+import { resolveOfferingWrite, offeringActivitySelect } from "@/lib/offerings";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
 
     const { searchParams } = new URL(req.url);
     const pageParam = parseInt(searchParams.get("page") ?? "1");
@@ -18,10 +21,10 @@ export async function GET(req: Request) {
     const page = Number.isFinite(pageParam) && pageParam > 0 ? pageParam : 1;
     const limit = Number.isFinite(limitParam) ? Math.min(Math.max(limitParam, 1), 100) : 10;
     const search = searchParams.get("search")?.toLowerCase() ?? "";
-    // "" = all bases, "cross-base" = offerings not tied to a base. Non-superadmins are
-    // always pinned to their own base.
-    const requestedBaseId = (searchParams.get("baseId") ?? "").trim();
-    const baseId = session.user.role === "SUPERADMIN" ? requestedBaseId : session.user.baseId;
+    // "" = all bases, "cross-base" = offerings not tied to a base. Restricted callers are
+    // pinned to their own base (lib/access.ts).
+    const scope = await readScope(session);
+    const baseId = listBaseId(scope, searchParams.get("baseId"));
     const type = searchParams.get("type") || undefined;
     const parseDay = (v: string | null) => {
       if (!v) return null;
@@ -35,7 +38,9 @@ export async function GET(req: Request) {
       from || to
         ? { date: { ...(from ? { gte: from } : {}), ...(to ? { lt: new Date(to.getTime() + 24 * 60 * 60 * 1000) } : {}) } }
         : {};
-    const includeArchived = searchParams.get("includeArchived") === "true";
+    const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
+    // S17: ?activityId= lists one activity's offerings (base scope above still applies).
+    const activityId = searchParams.get("activityId") || undefined;
 
     const skip = (page - 1) * limit;
 
@@ -46,6 +51,7 @@ export async function GET(req: Request) {
       },
       baseId: baseId === "cross-base" ? null : baseId ? baseId : undefined,
       type,
+      activityId,
       ...dateFilter,
       ...notDeleted(includeArchived),
     };
@@ -53,7 +59,7 @@ export async function GET(req: Request) {
     const [offerings, total, sum] = await Promise.all([
       prisma.offering.findMany({
         where,
-        include: { base: true },
+        include: { base: true, activity: offeringActivitySelect },
         skip,
         take: limit,
         orderBy: { date: "desc" },
@@ -69,27 +75,15 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
     const body = parseOrThrow(createOfferingSchema, await req.json());
 
-    const isCrossBase = body.baseId === "cross-base" ? true : (body.isCrossBase ?? false);
-    const baseId = isCrossBase ? null : body.baseId;
+    // Defaults service/date/base from a linked activity and checks it is in the same base.
+    const data = await resolveOfferingWrite(body);
 
-    assertBaseAccess(session, isCrossBase ? null : baseId);
+    assertBaseAccess(session, data.isCrossBase ? null : data.baseId);
 
-    const { service, amount, date, notes, type } = body;
-
-    const offering = await prisma.offering.create({
-      data: {
-        service,
-        amount,
-        date,
-        notes,
-        type,
-        baseId,
-        isCrossBase,
-      },
-    });
+    const offering = await prisma.offering.create({ data });
 
     return NextResponse.json(offering);
   } catch (error) {

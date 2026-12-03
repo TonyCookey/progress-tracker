@@ -1,5 +1,6 @@
 "use client";
 
+import { isManager } from "@/lib/roles";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
@@ -16,9 +17,20 @@ import { formatMoney } from "@/lib/formatMoney";
 
 type OfferingsTrendPoint = { month: string; cash: number; online: number; total: number };
 type OfferingsByBasePoint = { baseId: string; baseName: string; month: string; cash: number; online: number; total: number };
-type AttendancePoint = { activityId: string; name: string; type: string; date: string; attended: number; expected: number; recorded: boolean; rate: number | null };
+type AttendancePoint = {
+  activityId: string;
+  name: string;
+  type: string;
+  date: string;
+  baseId: string | null;
+  baseName: string | null;
+  attended: number;
+  expected: number;
+  recorded: boolean;
+  rate: number | null;
+};
 type AttendanceSummary = { average: number; total: number; averageRate: number | null; recordedActivities: number; uniqueAttendees: number };
-type GrowthPoint = { month: string; added: number; total: number };
+type GrowthPoint = { month: string; added: number; graduated: number; left: number; total: number };
 type Engagement = { buckets: { bucket: string; count: number }[]; totalActive: number; notSeen: { id: string; name: string }[] };
 type Dropoff = { droppedOffCount: number; droppedOffTeens: { id: string; name: string; lastAttended: string | null; missed: number }[]; minMissed: number };
 
@@ -38,11 +50,39 @@ function defaultFilter(baseId: string): AnalyticsFilterValue {
 
 const shortDate = (iso: string) => formatDateUTC(iso, { month: "short", day: "numeric" });
 
+// All-bases view (#22): one bar + turnout series per base on a shared date axis, instead of
+// one mixed series with a duplicate label per base on the same Sunday. Several activities of
+// one base on the same day are summed; their turnout is weighted by expected teens.
+function attendanceChartByBase(points: AttendancePoint[]) {
+  const baseOf = (p: AttendancePoint) => p.baseName ?? "Cross-base";
+  const bases = Array.from(new Set(points.map(baseOf))).sort();
+  const dates = Array.from(new Set(points.map((p) => p.date.slice(0, 10)))).sort();
+  const series = bases.flatMap((base) => {
+    const cells = dates.map((d) => points.filter((p) => baseOf(p) === base && p.date.slice(0, 10) === d));
+    const attended = cells.map((c) => (c.length ? c.reduce((s, p) => s + p.attended, 0) : null));
+    const rate = cells.map((c) => {
+      const rated = c.filter((p) => p.rate !== null && p.expected > 0);
+      const expected = rated.reduce((s, p) => s + p.expected, 0);
+      return expected ? Math.round((rated.reduce((s, p) => s + (p.rate as number) * p.expected, 0) / expected) * 10) / 10 : null;
+    });
+    return [
+      { name: `${base} present`, kind: "bar" as const, data: attended },
+      { name: `${base} turnout %`, axis: "right" as const, data: rate, formatValue: (n: number) => `${n}%` },
+    ];
+  });
+  const tooltipTitles = dates.map((d) => {
+    const names = Array.from(new Set(points.filter((p) => p.date.slice(0, 10) === d).map((p) => p.name)));
+    return `${names.join(" / ")} · ${shortDate(d)}`;
+  });
+  return { labels: dates.map(shortDate), series, tooltipTitles };
+}
+
 export default function DashboardCharts() {
   const { data: session } = useSession();
   const user = session?.user;
   const isSuperAdmin = user?.role === "SUPERADMIN";
 
+  const seesOfferings = isManager(user?.role);
   const [bases, setBases] = useState<BaseOption[]>([]);
   const [filter, setFilter] = useState<AnalyticsFilterValue>(() => defaultFilter(""));
   const [loading, setLoading] = useState(false);
@@ -80,7 +120,7 @@ export default function DashboardCharts() {
     const json = (r: Response): Promise<any> => (r.ok ? r.json() : Promise.resolve({}));
     setLoading(true);
     Promise.all([
-      fetch(`/api/analytics/offerings?${offeringParams}`).then(json),
+      seesOfferings ? fetch(`/api/analytics/offerings?${offeringParams}`).then(json) : Promise.resolve({} as any),
       fetch(`/api/analytics/attendance?${attendanceParams}`).then(json),
       fetch(`/api/analytics/growth?${growthParams}`).then(json),
       fetch(`/api/analytics/engagement?${attendanceParams}`).then(json),
@@ -107,6 +147,17 @@ export default function DashboardCharts() {
 
   const recorded = attendance.filter((p) => p.recorded);
   const unrecorded = attendance.length - recorded.length;
+  const splitByBase = new Set(recorded.map((p) => p.baseName ?? "Cross-base")).size > 1;
+  const attendanceChart = splitByBase
+    ? attendanceChartByBase(recorded)
+    : {
+        labels: recorded.map((p) => shortDate(p.date)),
+        tooltipTitles: recorded.map((p) => `${p.name} · ${p.type} · ${shortDate(p.date)}`),
+        series: [
+          { name: "Teens present", kind: "bar" as const, data: recorded.map((p) => p.attended) },
+          { name: "Turnout %", axis: "right" as const, data: recorded.map((p) => p.rate), formatValue: (n: number) => `${n}%` },
+        ],
+      };
   const currentMembers = growth.length ? growth[growth.length - 1].total : null;
   const joinedInPeriod = growth.reduce((s, p) => s + p.added, 0);
   const offeringsTotal = offeringsTrend.reduce((s, p) => s + p.total, 0);
@@ -122,7 +173,7 @@ export default function DashboardCharts() {
           <h2 id="dashboard-insights" className="text-lg font-semibold text-neutral-900">
             Insights
           </h2>
-          <p className="text-sm text-neutral-500">Attendance, engagement, growth and giving for the selected period.</p>
+          <p className="text-sm text-neutral-500">Attendance, engagement and growth for the selected period.</p>
         </div>
         {loading && <span className="text-xs text-neutral-400 animate-pulse">Updating…</span>}
       </div>
@@ -158,17 +209,23 @@ export default function DashboardCharts() {
         <ChartCard
           className="lg:col-span-2"
           title="Attendance per activity"
-          description="Bars show how many teens were present. The line shows turnout: present ÷ expected, where expected = active teens of that base (or only the platoons/squads the activity is for)."
-          footnote={notMarkedTitle}
+          description={`Bars show how many teens were present${splitByBase ? ", one colour per base" : ""}. The line shows turnout: present ÷ expected, where expected = teens of that base who had joined by that date and hadn't left or graduated yet (or only the platoons/squads the activity is for).`}
+          footnote={
+            notMarkedTitle ? (
+              <>
+                {notMarkedTitle}{" "}
+                <Link href="/dashboard/activities" className="text-accent-700 underline underline-offset-2">
+                  Take attendance
+                </Link>
+              </>
+            ) : null
+          }
         >
           <LineTrendChart
             title="Teens present and turnout per activity"
-            labels={recorded.map((p) => shortDate(p.date))}
-            tooltipTitles={recorded.map((p) => `${p.name} · ${p.type} · ${shortDate(p.date)}`)}
-            series={[
-              { name: "Teens present", kind: "bar", data: recorded.map((p) => p.attended) },
-              { name: "Turnout %", axis: "right", data: recorded.map((p) => p.rate), formatValue: (n) => `${n}%` },
-            ]}
+            labels={attendanceChart.labels}
+            tooltipTitles={attendanceChart.tooltipTitles}
+            series={attendanceChart.series}
             yTitle="Teens present"
             y1Title="Turnout %"
             height={300}
@@ -190,7 +247,7 @@ export default function DashboardCharts() {
         <ChartCard
           className="lg:col-span-2"
           title="Membership growth"
-          description="Line: members on the books at the end of each month (teens marked Left aren't counted). Bars: how many joined that month. Both use the same scale."
+          description="Line: members on the books at the end of each month (graduands and leavers count until the month they go). Bars: joiners, graduates and leavers each month."
         >
           <LineTrendChart
             title="Total members and new joiners by month"
@@ -198,6 +255,8 @@ export default function DashboardCharts() {
             series={[
               { name: "Total members", data: growth.map((p) => p.total) },
               { name: "Joined that month", kind: "bar", data: growth.map((p) => p.added) },
+              ...(growth.some((p) => p.graduated > 0) ? [{ name: "Graduated that month", kind: "bar" as const, data: growth.map((p) => p.graduated) }] : []),
+              ...(growth.some((p) => (p.left ?? 0) > 0) ? [{ name: "Left that month", kind: "bar" as const, data: growth.map((p) => p.left ?? 0) }] : []),
             ]}
             yTitle="Teens"
           />
@@ -226,24 +285,26 @@ export default function DashboardCharts() {
           )}
         </ChartCard>
 
-        <ChartCard
-          className={showBaseComparison ? "lg:col-span-2" : "lg:col-span-3"}
-          title="Offerings by month"
-          description={`Cash and transfer offerings recorded in the app. Total for the period: ${formatMoney(offeringsTotal)}.`}
-          actions={groupFiltered ? <Badge tone="neutral">Base-level only</Badge> : undefined}
-          footnote={groupFiltered ? "Offerings are recorded per base, not per platoon or squad, so the platoon/squad filters don't apply here." : undefined}
-        >
-          <StackedBarChart
-            title="Offerings by month, cash vs transfer"
-            labels={offeringsTrend.map((p) => formatMonthLabel(p.month))}
-            series={[
-              { name: "Cash", data: offeringsTrend.map((p) => p.cash) },
-              { name: "Transfer", data: offeringsTrend.map((p) => p.online) },
-              ...(hasOtherOfferings ? [{ name: "Other", data: otherOfferings }] : []),
-            ]}
-            formatValue={formatMoney}
-          />
-        </ChartCard>
+        {seesOfferings && (
+          <ChartCard
+            className={showBaseComparison ? "lg:col-span-2" : "lg:col-span-3"}
+            title="Offerings by month"
+            description={`Cash and transfer offerings recorded in the app. Total for the period: ${formatMoney(offeringsTotal)}.`}
+            actions={groupFiltered ? <Badge tone="neutral">Base-level only</Badge> : undefined}
+            footnote={groupFiltered ? "Offerings are recorded per base, not per platoon or squad, so the platoon/squad filters don't apply here." : undefined}
+          >
+            <StackedBarChart
+              title="Offerings by month, cash vs transfer"
+              labels={offeringsTrend.map((p) => formatMonthLabel(p.month))}
+              series={[
+                { name: "Cash", data: offeringsTrend.map((p) => p.cash) },
+                { name: "Transfer", data: offeringsTrend.map((p) => p.online) },
+                ...(hasOtherOfferings ? [{ name: "Other", data: otherOfferings }] : []),
+              ]}
+              formatValue={formatMoney}
+            />
+          </ChartCard>
+        )}
 
         {showBaseComparison && (
           <ChartCard title="Offerings by base" description="Total offerings per base for the selected period.">

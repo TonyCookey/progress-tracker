@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
-import { requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
-import { getOfferingsTrend, getOfferingsTrendByBase, getOfferingsByService, getOfferingsByType, getOfferingPerAttendee } from "@/lib/analytics";
+import { requireRole, handleApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
+import { readScope, analyticsBaseId } from "@/lib/access";
+import { getOfferingsTrend, getOfferingsTrendByBase, getOfferingsByService, getOfferingsByType, getOfferingPerAttendee, getOfferingsMonthChange } from "@/lib/analytics";
 import { offeringsQuerySchema, resolveDateRange } from "@/lib/validation/analytics";
 import { parseOrThrow } from "@/lib/validation/parse";
 
@@ -9,13 +11,12 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(MANAGER_ROLES);
     const { searchParams } = new URL(req.url);
     const query = parseOrThrow(offeringsQuerySchema, Object.fromEntries(searchParams));
 
-    let baseId = query.baseId ?? null;
-    if (session.user.role !== "SUPERADMIN") baseId = session.user.baseId;
-    if (baseId) assertBaseAccess(session, baseId);
+    // Cross-base read rule (lib/access.ts); missing baseId → own base for non-SUPERADMIN.
+    const baseId = analyticsBaseId(await readScope(session), query.baseId);
 
     const { from, to } = resolveDateRange(query);
 
@@ -34,8 +35,13 @@ export async function GET(req: Request) {
       return NextResponse.json({ perAttendee });
     }
 
+    if (query.by === "change") {
+      const change = await getOfferingsMonthChange({ baseId, from, to });
+      return NextResponse.json({ change });
+    }
+
     const trend = await getOfferingsTrend({ baseId, from, to });
-    if (query.groupByBase && session.user.role === "SUPERADMIN" && !baseId) {
+    if (query.groupByBase && !baseId) {
       const byBase = await getOfferingsTrendByBase({ from, to });
       return NextResponse.json({ trend, byBase });
     }

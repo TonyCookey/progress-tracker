@@ -17,6 +17,5 @@ export async function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     "/dashboard/:path*", // main dashboard (all app pages live under here)
-    "/auth/register", // leader registration (SUPERADMIN-only, enforced client + server side)
   ],
 };

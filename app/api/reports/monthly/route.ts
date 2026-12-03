@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireRole, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { saveMonthlyReportSchema } from "@/lib/validation/monthlyReport";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { getMonthlyReport } from "@/lib/reports/monthly";
@@ -10,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
-    const session = await requireRole(["SUPERADMIN", "GENERAL"]);
+    const session = await requireRole(MANAGER_ROLES);
     const { searchParams } = new URL(req.url);
     const baseId = searchParams.get("baseId");
     const month = searchParams.get("month");
@@ -55,7 +56,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const session = await requireRole(["SUPERADMIN", "GENERAL"]);
+    const session = await requireRole(MANAGER_ROLES);
     const data = parseOrThrow(saveMonthlyReportSchema, await req.json());
     assertBaseAccess(session, data.baseId);
 
@@ -70,11 +71,7 @@ export async function POST(req: Request) {
         income: data.income,
         expenseItems: data.expenseItems,
         theme: data.theme,
-        executiveSummary: data.executiveSummary,
-        issues: data.issues,
-        alternativeChurches: data.alternativeChurches,
         sundayTeaching: data.sundayTeaching,
-        description: data.description,
         victories: data.victories,
         challenges: data.challenges,
         plans: data.plans,
@@ -85,11 +82,7 @@ export async function POST(req: Request) {
         income: data.income,
         expenseItems: data.expenseItems,
         theme: data.theme,
-        executiveSummary: data.executiveSummary,
-        issues: data.issues,
-        alternativeChurches: data.alternativeChurches,
         sundayTeaching: data.sundayTeaching,
-        description: data.description,
         victories: data.victories,
         challenges: data.challenges,
         plans: data.plans,

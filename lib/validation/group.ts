@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 const groupBaseFields = {
-  name: z.string().min(1, "Name is required"),
+  name: z.string().trim().min(1, "Name is required"),
   description: z.string().optional().nullable(),
   baseId: z.string().min(1, "Base is required"),
   type: z.enum(["PLATOON", "SQUAD"]),

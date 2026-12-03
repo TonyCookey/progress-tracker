@@ -1,19 +1,21 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireSession, requireRole, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
+import { requireSession, requireRole, handleApiError, ApiError } from "@/lib/auth";
 import { updateGeneralSchema, toggleActiveSchema } from "@/lib/validation/general";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
 import { safeUserSelect } from "@/lib/users";
+import { readScope, assertBaseRead, allowArchived } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   try {
-    await requireSession();
+    const session = await requireSession();
+    const scope = await readScope(session);
     const { searchParams } = new URL(req.url);
-    const includeArchived = searchParams.get("includeArchived") === "true";
+    const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
 
     const general = await prisma.user.findFirst({
       where: { id: params.id, ...notDeleted(includeArchived) },
@@ -34,6 +36,8 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     if (!general) {
       return NextResponse.json({ error: "General not found" }, { status: 404 });
     }
+    // Your own profile is always readable; other bases' leaders only with cross-base reads.
+    if (general.id !== session.user.id) assertBaseRead(scope, general.baseId);
 
     const groups = [...general.leadingGroups, ...general.supportingGroups.map((s) => s.group)];
     const platoonIds = groups.filter((g) => g.type === "PLATOON").map((g) => g.id);
@@ -75,33 +79,22 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
   }
 }
 
+// Admin edit. People edit their own account through /api/profile, which can't touch role/base.
 export async function PUT(req: Request, { params }: { params: { id: string } }) {
   try {
-    const session = await requireSession();
+    const session = await requireRole(["SUPERADMIN"]);
     const data = parseOrThrow(updateGeneralSchema, await req.json());
 
     const existingGeneral = await prisma.user.findUnique({ where: { id: params.id } });
     if (!existingGeneral) {
       return NextResponse.json({ error: "General not found" }, { status: 404 });
     }
-    // Only SUPERADMIN or the general themselves may edit. A non-SUPERADMIN editing
-    // their own record cannot change role or baseId (privilege escalation guard) -
-    // those fields are silently pinned to their existing values.
-    const isSuperAdmin = session.user.role === "SUPERADMIN";
-    if (!isSuperAdmin && session.user.id !== params.id) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
-    if (isSuperAdmin) {
-      assertBaseAccess(session, existingGeneral.baseId);
-      assertBaseAccess(session, data.baseId);
-
-      if (session.user.id === params.id && data.role !== "SUPERADMIN") {
-        throw new ApiError(400, "You cannot remove your own SUPERADMIN role");
-      }
+    if (session.user.id === params.id && data.role !== "SUPERADMIN") {
+      throw new ApiError(400, "You cannot remove your own SUPERADMIN role");
     }
 
     const duplicate = await prisma.user.findFirst({
-      where: { id: { not: params.id }, OR: [{ email: data.email }, { username: data.username }] },
+      where: { id: { not: params.id }, OR: [{ email: { equals: data.email, mode: "insensitive" } }, { username: data.username }] },
     });
     if (duplicate) {
       return NextResponse.json({ message: "Email or username already in use" }, { status: 400 });
@@ -116,8 +109,8 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
         gender: data.gender,
         dateOfBirth: data.dateOfBirth ?? null,
         anniversaryDate: data.anniversaryDate ?? null,
-        role: isSuperAdmin ? data.role : existingGeneral.role,
-        baseId: isSuperAdmin ? data.baseId : existingGeneral.baseId,
+        role: data.role,
+        baseId: data.baseId,
       },
       select: safeUserSelect,
     });

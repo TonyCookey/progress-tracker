@@ -1,5 +1,8 @@
-export function formatDate(dateStr: string) {
+/** "5 March 2026". A missing/invalid date renders `fallback` ("Not set"), never "1 January 1970". */
+export function formatDate(dateStr: string | Date | null | undefined, fallback = "Not set") {
+  if (dateStr === null || dateStr === undefined || dateStr === "") return fallback;
   const date = new Date(dateStr);
+  if (Number.isNaN(date.getTime())) return fallback;
   return date.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
 }
 

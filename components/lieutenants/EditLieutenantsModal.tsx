@@ -10,13 +10,14 @@ export default function EditLieutenantModal({ lieutenant, onSuccess }: { lieuten
 
   return (
     <>
-      <Button variant="primary" onClick={() => setIsOpen(true)}>
+      <Button variant="primary" size="sm" onClick={() => setIsOpen(true)}>
         Edit
       </Button>
 
-      <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title="Edit Lieutenant" size="xl">
+      <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title="Edit lieutenant" size="xl">
         <EditLieutenantForm
           lieutenant={lieutenant}
+          onCancel={() => setIsOpen(false)}
           onSuccess={() => {
             setIsOpen(false);
             onSuccess?.();

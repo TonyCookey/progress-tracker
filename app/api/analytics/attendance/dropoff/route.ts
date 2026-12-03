@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { requireSession, handleApiError } from "@/lib/auth";
+import { readScope, analyticsBaseId, leaderFilter } from "@/lib/access";
 import { getAttendanceDropoff } from "@/lib/analytics";
 import { dropoffQuerySchema, inclusiveEnd } from "@/lib/validation/analytics";
 import { parseOrThrow } from "@/lib/validation/parse";
@@ -13,9 +14,9 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const query = parseOrThrow(dropoffQuerySchema, Object.fromEntries(searchParams));
 
-    let baseId = query.baseId ?? null;
-    if (session.user.role !== "SUPERADMIN") baseId = session.user.baseId;
-    if (baseId) assertBaseAccess(session, baseId);
+    // Cross-base read rule (lib/access.ts); missing baseId → own base for non-SUPERADMIN.
+    const scope = await readScope(session);
+    const baseId = analyticsBaseId(scope, query.baseId);
 
     const result = await getAttendanceDropoff({
       baseId,
@@ -23,7 +24,7 @@ export async function GET(req: Request) {
       periodStart: query.periodStart,
       periodEnd: inclusiveEnd(query.periodEnd),
       platoonIds: query.platoonIds,
-      squadIds: query.squadIds,
+      squadIds: query.squadIds, ...leaderFilter(scope),
     });
     return NextResponse.json(result);
   } catch (error) {

@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { EyeIcon, ArrowRightIcon } from "@heroicons/react/24/outline";
-import LoadingSpinner from "../common/LoadingSpinner";
-import Link from "next/link";
-import { Table, TableContainer, TableHead, TableHeaderCell, TableRow, TableCell } from "@/components/ui/Table";
+import { useSession } from "next-auth/react";
+import { ROLE_LABEL, roleLabel } from "@/lib/roles";
+import AddGeneralModal from "./AddGeneralModal";
+import { useCallback, useEffect, useState } from "react";
+import { useDebouncedValue } from "@/lib/hooks/useDebouncedValue";
 import Pagination from "@/components/ui/Pagination";
 import Avatar from "@/components/ui/Avatar";
 import PersonAvatar from "@/components/ui/PersonAvatar";
-import Card from "@/components/ui/Card";
+import Badge from "@/components/ui/Badge";
+import DataTable, { DataColumn } from "@/components/ui/DataTable";
+import ListToolbar, { FilterSelect, ResultCount } from "@/components/ui/ListToolbar";
 
 interface General {
   id: string;
@@ -21,20 +23,48 @@ interface General {
   };
 }
 
-const ROLE_LABEL: Record<string, string> = { SUPERADMIN: "Superadmin", GENERAL: "General", COLONEL: "Colonel", VOLUNTEER: "Volunteer" };
+const generalAvatar = (g: General) =>
+  g.imageKey ? (
+    <PersonAvatar subject="general" id={g.id} imageKey={g.imageKey} alt={`${g.name}'s profile`} size={32} />
+  ) : (
+    <Avatar name={g.name ?? "G"} size="sm" />
+  );
 
-const filterClass =
-  "border border-neutral-300 rounded-lg px-3 py-2 w-full sm:w-auto text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-accent-400 focus:border-accent-500 transition-colors bg-white";
+const roleBadge = (g: General) => (
+  <Badge tone={g.role === "SUPERADMIN" ? "accent" : "neutral"} size="sm">
+    {roleLabel(g.role)}
+  </Badge>
+);
+
+const columns: DataColumn<General>[] = [
+  {
+    key: "name",
+    header: "Name",
+    primary: true,
+    cell: (g) => (
+      <span className="inline-flex items-center gap-3">
+        <span className="hidden lg:inline-flex">{generalAvatar(g)}</span>
+        {g.name}
+      </span>
+    ),
+  },
+  { key: "email", header: "Email", cell: (g) => <span className="break-all">{g.email}</span> },
+  { key: "role", header: "Role", cell: roleBadge, card: "hidden" },
+  { key: "base", header: "Base", cell: (g) => g.base?.name ?? "-" },
+];
 
 export default function GeneralsTable({ initialRole = "", initialBaseId = "" }: { initialRole?: string; initialBaseId?: string }) {
+  const isSuperAdmin = useSession().data?.user?.role === "SUPERADMIN";
   const [generals, setGenerals] = useState<General[]>([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [role, setRole] = useState(initialRole);
   const [baseId, setBaseId] = useState(initialBaseId);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search);
   const [bases, setBases] = useState<{ id: string; name: string }[]>([]);
 
   useEffect(() => {
@@ -43,127 +73,74 @@ export default function GeneralsTable({ initialRole = "", initialBaseId = "" }: 
       .then(setBases);
   }, []);
 
-  const fetchGenerals = async (currentPage = 1) => {
+  const fetchGenerals = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const params = new URLSearchParams({ page: String(currentPage), role, baseId, search });
+      const params = new URLSearchParams({ page: String(page), role, baseId, search: debouncedSearch });
       const res = await fetch(`/api/generals?${params}`);
+      if (!res.ok) throw new Error(`The server answered ${res.status}.`);
       const data = await res.json();
       setGenerals(data.generals ?? []);
       setTotalPages(data.totalPages ?? 1);
       setTotal(data.total ?? 0);
-    } catch (error) {
-      console.error("Failed to fetch generals:", error);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Network error.");
     } finally {
       setLoading(false);
     }
-  };
+  }, [page, role, baseId, debouncedSearch]);
 
   useEffect(() => {
-    fetchGenerals(page);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, role, baseId, search]);
+    fetchGenerals();
+  }, [fetchGenerals]);
 
-  const resetPage = <T,>(setter: (v: T) => void) => (v: T) => {
+  const resetPage = (setter: (v: string) => void) => (v: string) => {
     setter(v);
     setPage(1);
   };
 
   return (
     <div>
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center mb-4">
-        <select aria-label="Base" className={filterClass} value={baseId} onChange={(e) => resetPage(setBaseId)(e.target.value)}>
-          <option value="">All bases</option>
-          {bases.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Role" className={filterClass} value={role} onChange={(e) => resetPage(setRole)(e.target.value)}>
-          <option value="">All roles</option>
-          {Object.entries(ROLE_LABEL).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-        <input
-          type="text"
-          placeholder="Search by name or email..."
-          value={search}
-          onChange={(e) => resetPage(setSearch)(e.target.value)}
-          className="border border-neutral-300 px-3 py-2 rounded-lg w-full sm:w-64 text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-accent-400 focus:border-accent-500"
-        />
-        <span className="text-sm text-neutral-500 sm:ml-auto">{total} {total === 1 ? "person" : "people"}</span>
-      </div>
-      {loading ? (
-        <LoadingSpinner />
-      ) : (
-        <>
-          {/* Desktop Table */}
-          <TableContainer className="hidden md:block">
-            <Table>
-              <TableHead>
-                <tr>
-                  <TableHeaderCell>Name</TableHeaderCell>
-                  <TableHeaderCell>Email</TableHeaderCell>
-                  <TableHeaderCell>Role</TableHeaderCell>
-                  <TableHeaderCell>Base</TableHeaderCell>
-                  <TableHeaderCell className="text-right">Actions</TableHeaderCell>
-                </tr>
-              </TableHead>
-              <tbody>
-                {generals.map((general) => (
-                  <TableRow key={general.id}>
-                    <TableCell className="flex items-center gap-3">
-                      {general.imageKey ? (
-                        <PersonAvatar imageKey={general.imageKey} alt={`${general.name}'s profile`} size={32} />
-                      ) : (
-                        <Avatar name={general.name ?? "G"} size="sm" />
-                      )}
-                      <span className="font-medium text-neutral-900">{general.name}</span>
-                    </TableCell>
-                    <TableCell>{general.email}</TableCell>
-                    <TableCell>{ROLE_LABEL[general.role ?? ""] ?? general.role ?? "-"}</TableCell>
-                    <TableCell>{general.base?.name ?? "-"}</TableCell>
-                    <TableCell className="text-right">
-                      <Link href={`/dashboard/generals/${general.id}`} className="inline-flex">
-                        <EyeIcon className="w-5 h-5 text-accent-600 cursor-pointer" />
-                      </Link>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </tbody>
-            </Table>
-          </TableContainer>
-          {/* Mobile Cards */}
-          <div className="md:hidden space-y-4">
-            {generals.map((general) => (
-              <Card key={general.id} padded className="p-4 flex flex-col gap-2">
-                <div className="flex items-center gap-3 mb-2">
-                  <Avatar name={general.name ?? "G"} size="sm" />
-                  <span className="font-medium text-sm break-words leading-snug text-neutral-900">{general.name}</span>
-                </div>
-                <div className="flex flex-wrap gap-4 text-sm mb-2 text-neutral-600">
-                  <div>
-                    <span className="font-semibold text-neutral-700">Email:</span> {general.email}
-                  </div>
-                  <div>
-                    <span className="font-semibold text-neutral-700">Base:</span> {general.base?.name ?? "-"}
-                  </div>
-                </div>
-                <div className="flex justify-end mt-2">
-                  <Link href={`/dashboard/generals/${general.id}`} title="View" className="p-2 rounded-pill hover:bg-accent-50 transition">
-                    <ArrowRightIcon className="w-5 h-5 text-accent-600" />
-                  </Link>
-                </div>
-              </Card>
-            ))}
-          </div>
-          <Pagination page={page} totalPages={totalPages} onChange={setPage} />
-        </>
-      )}
+      <ListToolbar
+        search={{ value: search, onChange: resetPage(setSearch), placeholder: "Search by name or email…" }}
+        filters={
+          <>
+            <FilterSelect aria-label="Base" value={baseId} onChange={(e) => resetPage(setBaseId)(e.target.value)}>
+              <option value="">All bases</option>
+              {bases.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </FilterSelect>
+            <FilterSelect aria-label="Role" value={role} onChange={(e) => resetPage(setRole)(e.target.value)}>
+              <option value="">All roles</option>
+              {Object.entries(ROLE_LABEL).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </FilterSelect>
+          </>
+        }
+        count={<ResultCount loading={loading} count={total} noun="person" plural="people" />}
+        actions={isSuperAdmin ? <AddGeneralModal onCreated={fetchGenerals} /> : undefined}
+      />
+      <DataTable
+        label="Generals"
+        rows={generals}
+        columns={columns}
+        getRowId={(g) => g.id}
+        rowHref={(g) => `/dashboard/generals/${g.id}`}
+        cardLeading={generalAvatar}
+        cardBadges={roleBadge}
+        loading={loading}
+        error={error}
+        onRetry={fetchGenerals}
+        empty={{ title: "Nobody matches these filters", description: "Try another base, role or name." }}
+      />
+      {totalPages > 1 && <Pagination page={page} totalPages={totalPages} onChange={setPage} />}
     </div>
   );
 }

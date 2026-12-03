@@ -38,3 +38,15 @@ export async function assertUsersInBase(userIds: string[], baseId: string, field
     if (userBaseId !== baseId) throw new ApiError(400, "User belongs to a different base", { [field]: [`User ${id} belongs to a different base`] });
   }
 }
+
+// Verifies a teen's household exists and belongs to the teen's base, or is a base-less
+// household (S19, mirrors assertGroupsInBase) — so a teen can't be attached to another
+// base's household.
+export async function assertHouseholdInBase(householdId: string | null | undefined, baseId: string, field = "householdId") {
+  if (!householdId) return;
+  const household = await prisma.household.findFirst({ where: { id: householdId, deletedAt: null }, select: { baseId: true } });
+  if (!household) throw new ApiError(400, "Invalid household", { [field]: [`Household ${householdId} not found`] });
+  if (household.baseId && household.baseId !== baseId) {
+    throw new ApiError(400, "Household belongs to a different base", { [field]: [`Household ${householdId} belongs to a different base`] });
+  }
+}

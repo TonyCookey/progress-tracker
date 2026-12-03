@@ -1,37 +1,39 @@
-import { TextareaHTMLAttributes, forwardRef } from "react";
+import { ReactNode, TextareaHTMLAttributes, forwardRef } from "react";
 import clsx from "clsx";
+import { FieldLabel, FieldMessage, describedBy } from "./Field";
 
 export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
   label?: string;
   error?: string;
-  hint?: string;
+  hint?: ReactNode;
+  isRequired?: boolean;
+  wrapperClassName?: string;
 }
 
-const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(({ label, error, hint, className, id, ...props }, ref) => {
+const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(({ label, error, hint, isRequired, wrapperClassName, className, id, ...props }, ref) => {
   const textareaId = id ?? props.name;
+  const msgId = describedBy(textareaId, error, hint);
   return (
-    <div className="w-full">
+    <div className={clsx("w-full min-w-0", wrapperClassName)}>
       {label && (
-        <label htmlFor={textareaId} className="block text-sm font-medium text-neutral-700 mb-1">
+        <FieldLabel htmlFor={textareaId} isRequired={isRequired}>
           {label}
-        </label>
+        </FieldLabel>
       )}
       <textarea
         ref={ref}
         id={textareaId}
         className={clsx(
-          "w-full border rounded-lg px-3 py-2 text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-accent-400 focus:border-accent-500 transition-colors",
+          "w-full border rounded-lg bg-white px-3 py-2 text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-accent-400 focus:border-accent-500 transition-colors",
           error ? "border-danger-500" : "border-neutral-300",
           className,
         )}
         aria-invalid={!!error}
+        aria-required={isRequired || undefined}
+        aria-describedby={msgId}
         {...props}
       />
-      {error ? (
-        <p className="mt-1 text-xs text-danger-500">{error}</p>
-      ) : (
-        hint && <p className="mt-1 text-xs text-neutral-400">{hint}</p>
-      )}
+      <FieldMessage id={msgId} error={error} hint={hint} />
     </div>
   );
 });

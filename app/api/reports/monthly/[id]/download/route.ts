@@ -4,6 +4,7 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { r2 } from "@/lib/r2";
 import { prisma } from "@/lib/prisma";
 import { requireRole, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { getMonthlyReport, type MonthlyReportData } from "@/lib/reports/monthly";
 import { buildReportBuffer, isR2Configured, PPTX_CONTENT_TYPE, reportFileName } from "@/lib/reports/buildReportFile";
 
@@ -16,7 +17,7 @@ export const dynamic = "force-dynamic";
 // generated are built from live figures.
 export async function GET(_req: Request, { params }: { params: { id: string } }) {
   try {
-    const session = await requireRole(["SUPERADMIN", "GENERAL"]);
+    const session = await requireRole(MANAGER_ROLES);
 
     const report = await prisma.monthlyReport.findUnique({ where: { id: params.id }, include: { base: true } });
     if (!report) {

@@ -9,6 +9,7 @@ datasource db {
 
 enum UserRole {
   SUPERADMIN
+  BASE_ADMIN
   GENERAL
   COLONEL
   VOLUNTEER
@@ -28,6 +29,7 @@ enum TeenStatus {
   ACTIVE
   INACTIVE
   LEFT
+  GRADUATED
 }
 
 model Base {
@@ -91,12 +93,19 @@ model Teen {
   guardianPhone         String?
   dateJoined            DateTime?
   status                TeenStatus              @default(ACTIVE)
+  // Set when status becomes GRADUATED; cleared again if the graduation is undone.
+  graduatedAt           DateTime?
+  graduationNote        String?
+  // Set when status becomes LEFT; cleared again if they come back (S19). Backfilled from
+  // updatedAt for teens already LEFT before the column existed.
+  leftAt                DateTime?
   householdId           String?
   household             Household?              @relation(fields: [householdId], references: [id])
 
   @@index([baseId])
   @@index([groupId])
   @@index([householdId])
+  @@index([status, graduatedAt])
 }
 
 model Group {
@@ -154,6 +163,7 @@ model Activity {
   groups               Group[]
   teenParticipation    ActivityParticipation[]
   teacherParticipation TeacherParticipation[]
+  offerings            Offering[]
   createdAt            DateTime                @default(now())
   updatedAt            DateTime                @updatedAt
   deletedAt            DateTime?
@@ -205,12 +215,17 @@ model Offering {
   service     String
   notes       String?
   type        String?
+  // S17: the activity this offering was given at (optional - month-start batched
+  // transfers and legacy rows have none). `service` is kept: reports and old rows use it.
+  activityId  String?
+  activity    Activity? @relation(fields: [activityId], references: [id])
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   deletedAt   DateTime?
 
   @@index([date])
   @@index([baseId])
+  @@index([activityId])
 }
 
 model NewConvert {
@@ -265,19 +280,36 @@ model FirstTimer {
 }
 
 model Household {
-  id                  String    @id @default(cuid())
+  id                  String             @id @default(cuid())
   name                String
   address             String?
+  // Legacy single contact. `contacts` is the source of truth; these mirror the primary contact.
   primaryContactName  String?
   primaryContactPhone String?
+  contacts            HouseholdContact[]
   baseId              String?
-  base                Base?     @relation(fields: [baseId], references: [id])
+  base                Base?              @relation(fields: [baseId], references: [id])
   teens               Teen[]
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
   deletedAt           DateTime?
 
   @@index([baseId])
+}
+
+model HouseholdContact {
+  id           String    @id @default(cuid())
+  householdId  String
+  household    Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  name         String
+  relationship String?
+  phone        String?
+  isPrimary    Boolean   @default(false)
+  sortOrder    Int       @default(0)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([householdId])
 }
 
 enum ReportStatus {
@@ -343,6 +375,17 @@ model PasswordResetToken {
   createdAt DateTime  @default(now())
 
   @@index([userId])
+}
+
+// Singleton app-wide switches (key: "default"), seeded by prisma/seeds/refdata.seed.ts (S19).
+// crossBaseReads = non-SUPERADMIN leaders may READ other bases' records (writes stay
+// base-scoped via assertBaseAccess). Default false = restricted to their own base.
+model AppSettings {
+  id             String   @id @default(cuid())
+  key            String   @unique @default("default")
+  crossBaseReads Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 }
 
 model ReportTemplateConfig {

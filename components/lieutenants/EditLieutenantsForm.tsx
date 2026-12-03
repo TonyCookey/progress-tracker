@@ -1,147 +1,106 @@
 "use client";
 
-import { useForm, Controller } from "react-hook-form";
+import { useForm } from "react-hook-form";
 import { useState, useEffect } from "react";
-import Select from "react-select";
 import CreateImageField from "../input/CreateImageField";
-import { uploadPersonImage } from "@/lib/uploadImage";
+import { photoErrorMessage, uploadPersonImage } from "@/lib/uploadImage";
 import { useSyncSelectValue } from "@/lib/hooks/useSyncSelectValue";
-import Input from "@/components/ui/Input";
-import UISelect, { selectStyles } from "@/components/ui/Select";
-import Button from "@/components/ui/Button";
+import { applyFieldErrors, readApiError } from "@/lib/apiErrors";
+import PersonAvatar from "@/components/ui/PersonAvatar";
+import { FormActions, FormBody } from "@/components/ui/Form";
 import { useToast } from "@/components/ui/Toast";
+import LieutenantFormFields, { TEEN_FORM_FIELDS, TeenFormValues, forBase, useTeenFormOptions } from "./LieutenantFormFields";
 
-type FormData = {
-  name: string;
-  gender: string;
-  dateOfBirth: string;
-  baseId: string;
-  platoonId: string;
-  squadIds: string[];
-  householdId: string;
-  imageUrl?: string;
-  phone: string;
-  address: string;
-  school: string;
-  guardianName: string;
-  guardianPhone: string;
-  dateJoined: string;
-  status: string;
-  rank: string;
-};
-
-type Base = {
+// The incoming teen record uses the Prisma field name `groupId` for its platoon; the
+// update route expects `platoonId` (AGENT.md §9 - sending the wrong key wiped platoons).
+type Lieutenant = Partial<Omit<TeenFormValues, "platoon" | "dateOfBirth" | "dateJoined">> & {
   id: string;
   name: string;
-};
-type SquadOption = {
-  value: string;
-  label: string;
+  groupId?: string;
+  dateOfBirth?: string | null;
+  dateJoined?: string | null;
+  imageKey?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  school?: string | null;
+  guardianName?: string | null;
+  guardianPhone?: string | null;
+  householdId?: string | null;
 };
 
-// The incoming teen record still uses the Prisma field name `groupId` for its
-// platoon assignment; the form field is `platoonId` to match updateTeenSchema.
-type Lieutenant = Omit<FormData, "platoonId"> & { id: string; imageUrl?: string; groupId?: string };
+const toDay = (v?: string | null) => (v ? new Date(v).toISOString().slice(0, 10) : "");
 
-export default function EditLieutenantForm({ lieutenant, onSuccess }: { lieutenant: Lieutenant; onSuccess: () => void }) {
+const valuesOf = (lt: Lieutenant): TeenFormValues => ({
+  name: lt.name || "",
+  gender: lt.gender || "Male",
+  dateOfBirth: toDay(lt.dateOfBirth),
+  baseId: lt.baseId || "",
+  platoon: lt.groupId || "",
+  squadIds: lt.squadIds || [],
+  householdId: lt.householdId || "",
+  phone: lt.phone || "",
+  address: lt.address || "",
+  school: lt.school || "",
+  guardianName: lt.guardianName || "",
+  guardianPhone: lt.guardianPhone || "",
+  dateJoined: toDay(lt.dateJoined),
+  status: lt.status || "ACTIVE",
+  rank: lt.rank || "LIEUTENANT",
+});
+
+export default function EditLieutenantForm({ lieutenant, onSuccess, onCancel }: { lieutenant: Lieutenant; onSuccess: () => void; onCancel?: () => void }) {
   const toast = useToast();
-  const { register, handleSubmit, reset, control, setValue } = useForm<FormData>({
-    defaultValues: {
-      name: lieutenant.name || "",
-      gender: lieutenant.gender || "Male",
-      dateOfBirth: lieutenant.dateOfBirth ? new Date(lieutenant.dateOfBirth).toISOString().slice(0, 10) : "",
-      baseId: lieutenant.baseId || "",
-      platoonId: lieutenant.groupId || "",
-      squadIds: lieutenant.squadIds || [],
-      householdId: lieutenant.householdId || "",
-      imageUrl: lieutenant.imageUrl || "",
-      phone: lieutenant.phone || "",
-      address: lieutenant.address || "",
-      school: lieutenant.school || "",
-      guardianName: lieutenant.guardianName || "",
-      guardianPhone: lieutenant.guardianPhone || "",
-      dateJoined: lieutenant.dateJoined ? new Date(lieutenant.dateJoined).toISOString().slice(0, 10) : "",
-      status: lieutenant.status || "ACTIVE",
-      rank: lieutenant.rank || "LIEUTENANT",
-    },
-  });
+  const form = useForm<TeenFormValues>({ defaultValues: valuesOf(lieutenant) });
+  const { handleSubmit, reset, setValue, setError } = form;
+  const options = useTeenFormOptions();
   const [loading, setLoading] = useState(false);
-  const [bases, setBases] = useState<Base[]>([]);
-  const [squads, setSquads] = useState<Base[]>([]);
-  const [platoons, setPlatoons] = useState<Base[]>([]);
-  const [households, setHouseholds] = useState<Base[]>([]);
   const [imageFile, setImageFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string>(lieutenant.imageUrl || "");
 
   useEffect(() => {
-    setValue("name", lieutenant.name || "");
-    setValue("gender", lieutenant.gender || "Male");
-    setValue("dateOfBirth", lieutenant.dateOfBirth ? new Date(lieutenant.dateOfBirth).toISOString().slice(0, 10) : "");
-    setValue("baseId", lieutenant.baseId || "");
-    setValue("platoonId", lieutenant.groupId || "");
-    setValue("squadIds", lieutenant.squadIds || []);
-    setValue("householdId", lieutenant.householdId || "");
-    setValue("phone", lieutenant.phone || "");
-    setValue("address", lieutenant.address || "");
-    setValue("school", lieutenant.school || "");
-    setValue("guardianName", lieutenant.guardianName || "");
-    setValue("guardianPhone", lieutenant.guardianPhone || "");
-    setValue("dateJoined", lieutenant.dateJoined ? new Date(lieutenant.dateJoined).toISOString().slice(0, 10) : "");
-    setValue("status", lieutenant.status || "ACTIVE");
-    setValue("rank", lieutenant.rank || "LIEUTENANT");
-    setPreviewUrl(lieutenant.imageUrl || "");
-  }, [lieutenant]);
+    reset(valuesOf(lieutenant));
+  }, [lieutenant, reset]);
 
-  useEffect(() => {
-    const fetchBases = async () => {
-      const res = await fetch("/api/bases");
-      const data = await res.json();
-      setBases(data);
-    };
-    const fetchSquads = async () => {
-      const res = await fetch("/api/groups?type=SQUAD");
-      const data = await res.json();
-      setSquads(data);
-    };
-    const fetchPlatoons = async () => {
-      const res = await fetch("/api/groups?type=PLATOON");
-      const data = await res.json();
-      setPlatoons(data);
-    };
-    const fetchHouseholds = async () => {
-      const res = await fetch("/api/households");
-      const data = await res.json();
-      setHouseholds(data);
-    };
+  // Old records can point at another base's platoon/squad/household; leave those unselected.
+  const inBase = (list: Parameters<typeof forBase>[0], id?: string | null) => (forBase(list, lieutenant.baseId).some((o) => o.id === id) ? id! : "");
 
-    fetchBases();
-    fetchSquads();
-    fetchPlatoons();
-    fetchHouseholds();
-  }, []);
+  useSyncSelectValue(options.bases, setValue, "baseId", lieutenant.baseId || "");
+  useSyncSelectValue(options.platoons, setValue, "platoon", inBase(options.platoons, lieutenant.groupId));
+  useSyncSelectValue(options.squads, setValue, "squadIds", (lieutenant.squadIds ?? []).filter((id) => inBase(options.squads, id)));
+  useSyncSelectValue(options.households, setValue, "householdId", inBase(options.households, lieutenant.householdId));
 
-  useSyncSelectValue(bases, setValue, "baseId", lieutenant.baseId || "");
-  useSyncSelectValue(platoons, setValue, "platoonId", lieutenant.groupId || "");
-  useSyncSelectValue(households, setValue, "householdId", lieutenant.householdId || "");
+  const statusOptions = [
+    { value: "ACTIVE", label: "Active" },
+    { value: "INACTIVE", label: "Inactive" },
+    { value: "LEFT", label: "Left" },
+    // Graduation is done from the Graduands page / teen profile (it records a date);
+    // listed here only so editing a graduand doesn't reset them.
+    ...(lieutenant.status === "GRADUATED" ? [{ value: "GRADUATED", label: "Graduated" }] : []),
+  ];
 
-  const onSubmit = async (data: FormData) => {
+  const onSubmit = async ({ platoon, ...data }: TeenFormValues) => {
     setLoading(true);
     try {
       const res = await fetch(`/api/lieutenants/${lieutenant.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...data, householdId: data.householdId || null }),
+        body: JSON.stringify({ ...data, platoonId: platoon || null, householdId: data.householdId || null }),
       });
       if (!res.ok) {
-        const text = await res.text();
-        toast.error(`Failed to update lieutenant: ${res.status} ${res.statusText} - ${text}`);
+        const { message, fieldErrors } = await readApiError(res, "Failed to update lieutenant");
+        const fieldMessage = applyFieldErrors(setError, fieldErrors, TEEN_FORM_FIELDS, { platoonId: "platoon", groupId: "platoon" });
+        toast.error(fieldMessage ? "Please fix the highlighted fields." : message);
         return;
       }
 
       if (imageFile) {
-        await uploadPersonImage(imageFile, "teen", lieutenant.id);
+        try {
+          await uploadPersonImage(imageFile, "teen", lieutenant.id);
+        } catch (err) {
+          console.error("Photo upload failed", err);
+          toast.error(`Details saved, but the photo was not. ${photoErrorMessage(err)} Save again to retry.`);
+          return;
+        }
       }
-      reset();
       toast.success("Lieutenant updated successfully");
       onSuccess();
     } catch (err) {
@@ -152,108 +111,23 @@ export default function EditLieutenantForm({ lieutenant, onSuccess }: { lieutena
     }
   };
 
-  const squadOptions: SquadOption[] = squads.map((s) => ({ value: s.id, label: s.name }));
+  const photo = (
+    <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+      {lieutenant.imageKey && !imageFile && (
+        <PersonAvatar subject="teen" id={lieutenant.id} imageKey={lieutenant.imageKey} alt={`${lieutenant.name}'s current photo`} size={64} />
+      )}
+      <div className="min-w-0 flex-1">
+        <CreateImageField onFileChange={setImageFile} />
+      </div>
+    </div>
+  );
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="mt-4 max-h-[70vh] overflow-y-auto pr-1">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <Input label="Full Name" {...register("name", { required: true })} />
-
-        <UISelect label="Gender" {...register("gender")}>
-          <option value="Male">Male</option>
-          <option value="Female">Female</option>
-        </UISelect>
-
-        <Input label="Date of Birth" type="date" {...register("dateOfBirth", { required: true })} />
-
-        <UISelect label="Rank" {...register("rank")}>
-          <option value="LIEUTENANT">Lieutenant</option>
-          <option value="CAPTAIN">Captain</option>
-        </UISelect>
-
-        <UISelect label="Base" {...register("baseId", { required: true })}>
-          <option value="">Select a base</option>
-          {bases.map((base) => (
-            <option key={base.id} value={base.id}>
-              {base.name}
-            </option>
-          ))}
-        </UISelect>
-
-        <UISelect label="Platoon" {...register("platoonId", { required: true })}>
-          <option value="">Select a Platoon</option>
-          {platoons.map((platoon) => (
-            <option key={platoon.id} value={platoon.id}>
-              {platoon.name}
-            </option>
-          ))}
-        </UISelect>
-
-        <div>
-          <label className="block text-sm font-medium text-neutral-700 mb-1">Squads</label>
-          <Controller
-            name="squadIds"
-            control={control}
-            render={({ field }) => (
-              <Select<SquadOption, true>
-                {...field}
-                isMulti
-                options={squadOptions}
-                className="react-select-container"
-                classNamePrefix="react-select"
-                styles={selectStyles}
-                value={squadOptions.filter((opt) => field.value?.includes(opt.value))}
-                onChange={(selected) => field.onChange(selected.map((opt) => opt.value))}
-                onBlur={field.onBlur}
-              />
-            )}
-          />
-        </div>
-
-        <UISelect label="Household" {...register("householdId")}>
-          <option value="">No household</option>
-          {households.map((household) => (
-            <option key={household.id} value={household.id}>
-              {household.name}
-            </option>
-          ))}
-        </UISelect>
-
-        <Input label="Phone" {...register("phone")} />
-
-        <Input label="Address" {...register("address")} />
-
-        <Input label="School" {...register("school")} />
-
-        <Input label="Date Joined" type="date" {...register("dateJoined")} />
-
-        <Input label="Guardian Name" {...register("guardianName")} />
-
-        <Input label="Guardian Phone" {...register("guardianPhone")} />
-
-        <UISelect label="Status" {...register("status")}>
-          <option value="ACTIVE">Active</option>
-          <option value="INACTIVE">Inactive</option>
-          <option value="LEFT">Left</option>
-        </UISelect>
-
-        <div className="md:col-span-2">
-          <div className="mt-6 flex flex-col items-center gap-2">
-            {previewUrl && <img src={previewUrl} alt="Profile" className="w-24 h-24 rounded-full object-cover mb-2" />}
-            <CreateImageField
-              onFileChange={(file) => {
-                setImageFile(file);
-                if (file) setPreviewUrl(URL.createObjectURL(file));
-                else setPreviewUrl(lieutenant.imageUrl || "");
-              }}
-            />
-          </div>
-        </div>
-      </div>
-
-      <Button type="submit" className="w-full mt-4" isLoading={loading}>
-        {loading ? "Updating..." : "Update Lieutenant"}
-      </Button>
+    <form onSubmit={handleSubmit(onSubmit)} noValidate>
+      <FormBody>
+        <LieutenantFormFields form={form} options={options} statusOptions={statusOptions} photo={photo} />
+      </FormBody>
+      <FormActions sticky onCancel={onCancel} isSubmitting={loading} submitLabel="Save changes" submittingLabel="Saving…" />
     </form>
   );
 }

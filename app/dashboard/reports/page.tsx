@@ -1,12 +1,13 @@
+import { isManager } from "@/lib/roles";
 import RequireAuth from "@/components/auth/RequireAuth";
 import ReportsWorkspace from "@/components/reports/ReportsWorkspace";
 import PageHeader from "@/components/ui/PageHeader";
-import { getSession } from "@/lib/auth";
+import { requirePageSession } from "@/lib/auth";
 
 export default async function MonthlyReportPage() {
-  const session = await getSession();
-  // The report builder/history APIs are SUPERADMIN + GENERAL only; other roles get analytics.
-  const canBuild = session?.user?.role === "SUPERADMIN" || session?.user?.role === "GENERAL";
+  const session = await requirePageSession();
+  // The report builder/history APIs are managers only (lib/roles.ts); other roles get analytics.
+  const canBuild = isManager(session.user.role);
 
   return (
     <RequireAuth>

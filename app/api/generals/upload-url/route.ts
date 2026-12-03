@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
       ContentType: fileType,
     });
 
-    const url = await getSignedUrl(r2, command, { expiresIn: 60 });
+    const url = await getSignedUrl(r2, command, { expiresIn: 300 });
 
     return NextResponse.json({ url, key });
   } catch (error) {

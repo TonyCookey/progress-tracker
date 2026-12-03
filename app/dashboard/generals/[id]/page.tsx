@@ -1,22 +1,27 @@
 "use client";
 
+import { roleLabel } from "@/lib/roles";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import LoadingSpinner from "@/components/common/LoadingSpinner";
 import { formatDate, formatDateUTC } from "@/lib/formatDate";
-import { calculateAge } from "@/lib/calculateAge";
+import { formatAge } from "@/lib/calculateAge";
 import EditGeneralModal from "@/components/generals/EditGeneralModal";
 import LineTrendChart from "@/components/charts/LineTrendChart";
 import StatTile from "@/components/charts/StatTile";
-import ChangePasswordModal from "@/components/auth/ChangePasswordModal";
+import LinkButton from "@/components/ui/LinkButton";
+import LoadFailed from "@/components/ui/LoadFailed";
 import Card from "@/components/ui/Card";
 import Badge from "@/components/ui/Badge";
-import Button from "@/components/ui/Button";
+import ActionMenu from "@/components/ui/ActionMenu";
+import BackLink from "@/components/ui/BackLink";
+import { TrashIcon } from "@heroicons/react/24/outline";
 import Avatar from "@/components/ui/Avatar";
 import PersonAvatar from "@/components/ui/PersonAvatar";
 import { useToast } from "@/components/ui/Toast";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 type TeachingRecord = {
   activityId: string;
@@ -32,7 +37,7 @@ type General = {
   email: string;
   role: string;
   gender: string;
-  dateOfBirth: string;
+  dateOfBirth: string | null;
   baseId: string;
   base: { id: string; name: string };
   imageKey?: string | null;
@@ -47,14 +52,12 @@ export default function GeneralDetailsPage() {
   const { data: session } = useSession();
   const toast = useToast();
   const [general, setGeneral] = useState(null as General | null);
-  const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [failed, setFailed] = useState<"missing" | "error" | null>(null);
+  const [confirm, confirmDialog] = useConfirm();
 
   async function fetchGeneral() {
     const res = await fetch(`/api/generals/${id}`, { cache: "no-store" });
-    if (!res.ok) {
-      console.error("Failed to fetch general data");
-      return;
-    }
+    if (!res.ok) return setFailed(res.status === 404 ? "missing" : "error");
     const data = await res.json();
 
     if (!data) {
@@ -64,24 +67,18 @@ export default function GeneralDetailsPage() {
     setGeneral({ ...data, baseId: data.base?.id });
   }
 
-  async function handlePasswordUpdate(oldPassword: string, newPassword: string) {
-    const res = await fetch(`/api/generals/${id}/change-password`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ oldPassword, newPassword }),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.message || "Failed to update password");
-    }
-  }
-
   useEffect(() => {
     fetchGeneral();
   }, [id]);
 
   const handleDelete = async (generalId: string) => {
-    if (!confirm("Are you sure you want to delete this general?")) return;
+    const ok = await confirm({
+      title: "Deactivate this account?",
+      description: `${general?.name ?? "This account"} will be deactivated and can no longer sign in. Their history stays in reports.`,
+      confirmLabel: "Deactivate",
+      tone: "danger",
+    });
+    if (!ok) return;
 
     const res = await fetch(`/api/generals/${generalId}`, {
       method: "DELETE",
@@ -90,32 +87,57 @@ export default function GeneralDetailsPage() {
     if (!res.ok) {
       const data = await res.json().catch(() => null);
       console.error("Failed to delete general", data);
-      toast.error(data?.message ?? "Failed to delete general");
+      toast.error(data?.message ?? "Couldn't deactivate the account");
       return;
     }
-    toast.success("General deleted successfully");
+    toast.success("Account deactivated");
     setTimeout(() => (window.location.href = "/dashboard/generals"), 800);
   };
 
+  if (!general && failed)
+    return (
+      <LoadFailed
+        message={failed === "missing" ? "This general doesn't exist or isn't one of yours." : "Couldn't load this general."}
+        backHref="/dashboard/generals"
+        backLabel="Generals"
+        onRetry={failed === "error" ? fetchGeneral : undefined}
+      />
+    );
   if (!general) return <LoadingSpinner />;
 
   return (
     <div className="max-w-5xl mx-auto p-4 md:p-6">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <BackLink href="/dashboard/generals">Generals</BackLink>
+        <div className="flex items-center gap-2">
+          {session?.user?.id === general.id && (
+            <LinkButton href="/dashboard/profile" variant="secondary" size="sm">
+              Edit my profile
+            </LinkButton>
+          )}
+          {session?.user?.role === "SUPERADMIN" && (
+            <>
+              <EditGeneralModal general={general} onSuccess={fetchGeneral} />
+              {session.user.id !== general.id && <ActionMenu items={[{ label: "Deactivate account", icon: TrashIcon, tone: "danger", onClick: () => handleDelete(general.id) }]} />}
+            </>
+          )}
+        </div>
+      </div>
       <div className="flex flex-col md:flex-row gap-6 mb-8">
         {/* Profile Card */}
         <Card className="flex-1 flex items-center gap-6">
           {general.imageKey ? (
-            <PersonAvatar imageKey={general.imageKey} alt={`${general.name}'s profile`} size={80} />
+            <PersonAvatar subject="general" id={general.id} imageKey={general.imageKey} alt={`${general.name}'s profile`} size={80} />
           ) : (
             <Avatar name={general.name ?? "?"} size="lg" />
           )}
           <div>
             <h2 className="text-2xl font-bold mb-2 text-neutral-900">{general.name}</h2>
             <Badge tone="accent" className="mb-2">
-              {general.role}
+              {roleLabel(general.role)}
             </Badge>
             <p className="text-neutral-600 mb-1">
-              <strong className="text-neutral-800">Gender:</strong> {general.gender}
+              <strong className="text-neutral-800">Gender:</strong> {general.gender || "Not set"}
             </p>
             <p className="text-neutral-600 mb-1">
               <strong className="text-neutral-800">Date of Birth:</strong> {formatDate(general.dateOfBirth)}
@@ -176,8 +198,8 @@ export default function GeneralDetailsPage() {
       </div>
 
       {/* Stat Tiles */}
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-8">
-        <StatTile label="Age" value={general.dateOfBirth ? `${calculateAge(general.dateOfBirth)} yrs` : "N/A"} />
+      <div className={`grid grid-cols-2 gap-4 mb-8 ${formatAge(general.dateOfBirth) ? "md:grid-cols-3" : ""}`}>
+        {formatAge(general.dateOfBirth) && <StatTile label="Age" value={formatAge(general.dateOfBirth)!} />}
         <StatTile label="Activities Taught" value={general.teaching.length} />
         <StatTile label="Teaching Attendance Rate" value={general.teachingRate !== null ? `${general.teachingRate}%` : "N/A"} />
       </div>
@@ -224,19 +246,7 @@ export default function GeneralDetailsPage() {
         )}
       </Card>
 
-      <div className="flex gap-4 justify-end">
-        {session?.user?.id === general.id && (
-          <Button variant="secondary" onClick={() => setShowPasswordModal(true)}>
-            Change Password
-          </Button>
-        )}
-        <EditGeneralModal general={general} onSuccess={fetchGeneral} />
-        <Button variant="danger" onClick={() => handleDelete(general.id)}>
-          Delete
-        </Button>
-      </div>
-
-      <ChangePasswordModal isOpen={showPasswordModal} onClose={() => setShowPasswordModal(false)} onSubmit={handlePasswordUpdate} />
+      {confirmDialog}
     </div>
   );
 }

@@ -78,7 +78,7 @@ export default function ReportHistory({ onOpen, refreshKey }: { onOpen: (selecti
       {loading ? (
         <p className="text-sm text-neutral-500">Loading reports…</p>
       ) : !reports.length ? (
-        <EmptyState title="No reports yet" description="Reports appear here once you save a draft or generate a .pptx in the builder." />
+        <EmptyState title="No reports yet" description="Reports appear here once you save a draft or download the PowerPoint." />
       ) : (
         <>
           <TableContainer className="hidden md:block">

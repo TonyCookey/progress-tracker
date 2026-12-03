@@ -2,18 +2,19 @@ import Link from "next/link";
 import { ArrowUpRightIcon } from "@heroicons/react/24/outline";
 import RequireAuth from "@/components/auth/RequireAuth";
 import { getDashboardSummary } from "@/lib/dashboard";
-import { getSession } from "@/lib/auth";
+import { requirePageSession } from "@/lib/auth";
+import { readScope } from "@/lib/access";
 import DashboardCharts from "@/components/dashboard/DashboardCharts";
+import TakeAttendancePrompt from "@/components/activities/TakeAttendancePrompt";
 import PageHeader from "@/components/ui/PageHeader";
 import Card from "@/components/ui/Card";
 
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
-  const session = await getSession();
-  const scopeBaseId = session?.user && session.user.role !== "SUPERADMIN" ? session.user.baseId : undefined;
-  if (session?.user?.mustChangePassword) return null; // layout shows the change-password screen
-  const { headline, roles, bases } = await getDashboardSummary(scopeBaseId);
+  const session = await requirePageSession();
+  if (session.user.mustChangePassword) return null; // layout shows the change-password screen
+  const { headline, roles, bases } = await getDashboardSummary(await readScope(session));
 
   return (
     <RequireAuth>
@@ -52,6 +53,8 @@ export default async function DashboardPage() {
             </Link>
           ))}
         </div>
+
+        <TakeAttendancePrompt />
 
         {bases.length > 0 && (
           <div className="mt-8">

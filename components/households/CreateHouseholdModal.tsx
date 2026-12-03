@@ -2,25 +2,24 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import CreateHouseholdForm from "./CreateHouseholdForm";
+import HouseholdForm from "./HouseholdForm";
 import Modal from "@/components/ui/Modal";
 import Button from "@/components/ui/Button";
+import { PlusIcon } from "@heroicons/react/24/outline";
 
-export default function CreateHouseholdModal({ bases }: { bases: any[] }) {
+export default function CreateHouseholdModal({ bases }: { bases: { id: string; name: string }[] }) {
   const [isOpen, setIsOpen] = useState(false);
   const router = useRouter();
 
-  function closeModal() {
-    setIsOpen(false);
-    router.refresh();
-  }
-
   return (
     <>
-      <Button onClick={() => setIsOpen(true)}>+ Create Household</Button>
+      <Button onClick={() => setIsOpen(true)} leftIcon={<PlusIcon className="h-4 w-4" />}>
+        Create household
+      </Button>
 
-      <Modal isOpen={isOpen} onClose={closeModal} title="Create New Household" size="lg">
-        <CreateHouseholdForm bases={bases} onClose={closeModal} />
+      <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title="Create household" size="lg">
+        {/* Straight to the new household, where its lieutenants are added. */}
+        <HouseholdForm bases={bases} onCancel={() => setIsOpen(false)} onSuccess={(id) => router.push(`/dashboard/households/${id}`)} />
       </Modal>
     </>
   );

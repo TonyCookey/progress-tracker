@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { OFF_ROSTER_STATUSES, activeWhere } from "@/lib/teens";
 import { prisma } from "@/lib/prisma";
 import { notDeleted } from "@/lib/softDelete";
 import { normalizeGender } from "@/lib/normalizeGender";
@@ -134,55 +135,158 @@ export async function getOfferingsByType({ baseId, from, to }: DateRange): Promi
     .sort((a, b) => b.total - a.total);
 }
 
-export type OfferingPerAttendeePoint = { month: string; total: number; sundayAttendance: number; perAttendee: number | null };
+export type OfferingPerAttendeePoint = {
+  month: string;
+  /** Offerings given at that month's Sunday Services (linked + date-matched, below). */
+  total: number;
+  /** …of which linked to a Sunday Service activity (Offering.activityId, S17). */
+  linked: number;
+  /** …of which unlinked but date-matched to a Sunday Service (legacy / ambiguous rows). */
+  matchedByDate: number;
+  sundayAttendance: number;
+  perAttendee: number | null;
+};
 
-// total offerings / Sunday-service attendance per month - "Sunday Service" is the
-// canonical Activity.type used for weekly attendance (lib/reports/monthly.ts).
-// Months with zero attendance get a null point, not a division by zero.
+const norm = (v: string | null | undefined) => (v ?? "").trim().toLowerCase();
+const utcDay = (d: Date) => d.toISOString().slice(0, 10);
+
+// Offering per Sunday attendee (S17, review #15). Numerator = only offerings given AT
+// Sunday Services - not transfers or other services:
+//   1. offerings linked (Offering.activityId) to a non-deleted "Sunday Service" activity,
+//      bucketed by the activity's month (the month whose attendance they're divided by);
+//   2. fallback for unlinked rows (pre-S17 rows the backfill left null, or recorded without
+//      a link): same base (cross-base ↔ cross-base), same UTC day as a Sunday Service
+//      activity, and service equal (case-insensitive, trimmed) to that activity's name or
+//      "Sunday Service" - the same rule the S17 backfill uses, minus the uniqueness check
+//      (it only needs to know the money was given at *a* Sunday Service that day).
+// Denominator = teens present at that month's Sunday Services ("Sunday Service" is the
+// canonical Activity.type, see lib/reports/monthly.ts). Zero attendance → null point.
 export async function getOfferingPerAttendee({ baseId, from, to }: DateRange): Promise<OfferingPerAttendeePoint[]> {
-  const [offerings, activities] = await Promise.all([
-    prisma.offering.findMany({
-      where: { baseId: baseId ?? undefined, date: { gte: from, lt: to }, ...notDeleted(false) },
-      select: { amount: true, type: true, date: true },
-    }),
+  const SUNDAY = "Sunday Service";
+  const [activities, unlinked] = await Promise.all([
     prisma.activity.findMany({
-      where: { baseId: baseId ?? undefined, type: "Sunday Service", date: { gte: from, lt: to }, ...notDeleted(false) },
-      include: { teenParticipation: { where: { attended: true }, select: { id: true } } },
+      where: { baseId: baseId ?? undefined, type: SUNDAY, date: { gte: from, lt: to }, ...notDeleted(false) },
+      select: {
+        name: true,
+        date: true,
+        baseId: true,
+        isCrossBase: true,
+        teenParticipation: { where: { attended: true }, select: { id: true } },
+        offerings: { where: notDeleted(false), select: { amount: true } },
+      },
+    }),
+    prisma.offering.findMany({
+      where: { baseId: baseId ?? undefined, activityId: null, date: { gte: from, lt: to }, ...notDeleted(false) },
+      select: { amount: true, date: true, baseId: true, isCrossBase: true, service: true },
     }),
   ]);
 
-  const totalByMonth = new Map<string, number>();
-  for (const o of offerings) {
-    const key = monthKey(o.date);
-    totalByMonth.set(key, (totalByMonth.get(key) ?? 0) + Number(o.amount));
-  }
-
+  const linkedByMonth = new Map<string, number>();
   const attendanceByMonth = new Map<string, number>();
+  // "<base or cross>|<UTC day>" → service names that count as "this Sunday Service".
+  const sundayNames = new Map<string, Set<string>>();
+  const baseKey = (r: { baseId: string | null; isCrossBase: boolean }) => (r.isCrossBase || !r.baseId ? "cross" : r.baseId);
   for (const a of activities) {
     const key = monthKey(a.date);
     attendanceByMonth.set(key, (attendanceByMonth.get(key) ?? 0) + a.teenParticipation.length);
+    const given = a.offerings.reduce((sum, o) => sum + Number(o.amount), 0);
+    linkedByMonth.set(key, (linkedByMonth.get(key) ?? 0) + given);
+    const dayKey = `${baseKey(a)}|${utcDay(a.date)}`;
+    if (!sundayNames.has(dayKey)) sundayNames.set(dayKey, new Set([norm(SUNDAY)]));
+    sundayNames.get(dayKey)!.add(norm(a.name));
+  }
+
+  const matchedByMonth = new Map<string, number>();
+  for (const o of unlinked) {
+    const names = sundayNames.get(`${baseKey(o)}|${utcDay(o.date)}`);
+    if (!names || !names.has(norm(o.service))) continue;
+    const key = monthKey(o.date);
+    matchedByMonth.set(key, (matchedByMonth.get(key) ?? 0) + Number(o.amount));
   }
 
   return enumerateMonths(from, to).map((month) => {
-    const total = totalByMonth.get(month) ?? 0;
+    const linked = linkedByMonth.get(month) ?? 0;
+    const matchedByDate = matchedByMonth.get(month) ?? 0;
+    const total = linked + matchedByDate;
     const sundayAttendance = attendanceByMonth.get(month) ?? 0;
     return {
       month,
       total,
+      linked,
+      matchedByDate,
       sundayAttendance,
       perAttendee: sundayAttendance > 0 ? Math.round((total / sundayAttendance) * 100) / 100 : null,
     };
   });
 }
 
+export type OfferingsChangeWindow = { from: string; to: string; total: number };
+export type OfferingsMonthChange = {
+  /** The latest month in range, up to the range end (month to date when partial). */
+  current: OfferingsChangeWindow;
+  /** The previous month over the SAME day span (full previous month when current is full). */
+  previous: OfferingsChangeWindow;
+  /** true when the current window is not a whole calendar month (e.g. month to date). */
+  partial: boolean;
+  /** % change, null when the previous window has no offerings. */
+  change: number | null;
+};
+
+// "Change vs previous month" KPI (S17, review #15). Previously the client compared the
+// last trend month - usually month-to-date - with a whole previous month, so it always
+// looked like a drop early in the month. Now the previous month is cut to the same day
+// span: e.g. 1–29 Nov vs 1–29 Oct; a whole month is compared with the whole previous month
+// (Mar vs all of Feb). Windows are UTC days, `to` exclusive like every analytics query.
+export async function getOfferingsMonthChange({ baseId, from, to }: DateRange): Promise<OfferingsMonthChange> {
+  const DAY = 24 * 60 * 60 * 1000;
+  const last = new Date(to.getTime() - 1);
+  const monthStart = new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth(), 1));
+  const nextMonthStart = new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth() + 1, 1));
+  const prevMonthStart = new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth() - 1, 1));
+
+  const curFrom = from > monthStart ? from : monthStart;
+  const curTo = to < nextMonthStart ? to : nextMonthStart;
+  const partial = curFrom > monthStart || curTo < nextMonthStart;
+
+  let prevFrom = prevMonthStart;
+  let prevTo = monthStart;
+  if (partial) {
+    // Same day offsets into the previous month, clamped to its end (31 Mar → 28 Feb).
+    const offFrom = Math.round((curFrom.getTime() - monthStart.getTime()) / DAY);
+    const offTo = Math.round((curTo.getTime() - monthStart.getTime()) / DAY);
+    prevFrom = new Date(Math.min(prevMonthStart.getTime() + offFrom * DAY, monthStart.getTime()));
+    prevTo = new Date(Math.min(prevMonthStart.getTime() + offTo * DAY, monthStart.getTime()));
+  }
+
+  const sum = async (gte: Date, lt: Date) => {
+    const r = await prisma.offering.aggregate({
+      where: { baseId: baseId ?? undefined, date: { gte, lt }, ...notDeleted(false) },
+      _sum: { amount: true },
+    });
+    return Number(r._sum.amount ?? 0);
+  };
+  const [curTotal, prevTotal] = await Promise.all([sum(curFrom, curTo), sum(prevFrom, prevTo)]);
+  // Inclusive last day for display.
+  const win = (a: Date, b: Date, total: number) => ({ from: utcDay(a), to: utcDay(new Date(Math.max(a.getTime(), b.getTime() - DAY))), total });
+
+  return {
+    current: win(curFrom, curTo, curTotal),
+    previous: win(prevFrom, prevTo, prevTotal),
+    partial,
+    change: prevTotal > 0 ? Math.round(((curTotal - prevTotal) / prevTotal) * 1000) / 10 : null,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Attendance analytics
 //
 // Every attendance metric below is built on one shared "attendance context": the
-// activities in scope (with which teens attended) plus the active roster (with which
-// platoon/squads each teen is in). That lets us answer "who was *expected* at this
-// activity" accurately:
-//   - a base activity expects that base's active teens; a cross-base one expects everyone
+// activities in scope (with which teens attended) plus the attendance roster (with which
+// platoon/squads each teen is in and when they joined / went). That lets us answer "who
+// was *expected* at this activity" accurately:
+//   - only teens on the roster on the activity's date (joined by then, not yet left or
+//     graduated - see attendanceRosterWhere / onRosterAt, S16)
+//   - a base activity expects that base's teens; a cross-base one expects everyone
 //   - an activity tied to platoons/squads expects only members of those groups
 // Previously the denominator was always the whole base roster, so a single-platoon
 // activity showed a misleadingly low rate.
@@ -192,15 +296,24 @@ export async function getOfferingPerAttendee({ baseId, from, to }: DateRange): P
 // counted as 0% turnout.
 // ---------------------------------------------------------------------------
 
-export type GroupFilter = { platoonIds?: string[]; squadIds?: string[] };
+export type GroupFilter = { platoonIds?: string[]; squadIds?: string[]; /** Leaders: only teens in these groups (lib/access.ts leaderFilter). */ leaderGroupIds?: string[] };
 export type AnalyticsScope = DateRange & GroupFilter;
 
-// "Active roster" for analytics denominators is strictly status ACTIVE - the same
-// definition the monthly report uses for membership (lib/reports/monthly.ts).
-const activeTeenFilter = { deletedAt: null, status: "ACTIVE" as const };
+// "Active roster" for headcount-style analytics (demographics, group sizes) = `activeWhere`
+// (lib/teens.ts): on the roster AND status ACTIVE.
+const activeTeenFilter = activeWhere;
+
+// Attendance roster (S16, review #2): who could have been *expected* at an activity is
+// decided per activity date, not by today's status. A teen is expected at an activity
+// only if, on that date, they had joined (`dateJoined ?? createdAt` <= date) and had not
+// yet graduated/left (`graduatedAt` / `leftAt` > date) - the same rule as `memberAtWhere`,
+// so a LEFT/GRADUATED teen with no recorded date counts as already gone. Deleted teens are
+// excluded, and INACTIVE teens stay out of the analytics roster entirely (INACTIVE has no
+// history - same accepted approximation as memberAtWhere).
+const attendanceRosterWhere: Prisma.TeenWhereInput = { deletedAt: null, status: { not: "INACTIVE" } };
 
 function hasGroupFilter(f: GroupFilter) {
-  return !!(f.platoonIds?.length || f.squadIds?.length);
+  return !!(f.leaderGroupIds || f.platoonIds?.length || f.squadIds?.length);
 }
 
 // Platoons OR'd together, squads OR'd together, and the two dimensions AND'd - so
@@ -209,18 +322,35 @@ export function teenGroupWhere(f: GroupFilter): Prisma.TeenWhereInput {
   const and: Prisma.TeenWhereInput[] = [];
   if (f.platoonIds?.length) and.push({ groupId: { in: f.platoonIds } });
   if (f.squadIds?.length) and.push({ squadMemberships: { some: { groupId: { in: f.squadIds } } } });
+  if (f.leaderGroupIds) {
+    and.push({ OR: [{ groupId: { in: f.leaderGroupIds } }, { squadMemberships: { some: { groupId: { in: f.leaderGroupIds } } } }] });
+  }
   return and.length ? { AND: and } : {};
 }
 
 // With a group filter, only activities the filtered teens could have attended: open
 // activities (no groups attached) or ones attached to a selected group.
 function activityGroupWhere(f: GroupFilter): Prisma.ActivityWhereInput {
-  const ids = [...(f.platoonIds ?? []), ...(f.squadIds ?? [])];
-  if (!ids.length) return {};
+  // An explicit filter wins; otherwise a leader's own groups.
+  const picked = [...(f.platoonIds ?? []), ...(f.squadIds ?? [])];
+  const ids = picked.length ? picked : f.leaderGroupIds;
+  if (!ids) return {};
   return { OR: [{ groups: { none: {} } }, { groups: { some: { id: { in: ids } } } }] };
 }
 
-type RosterTeen = { id: string; name: string; baseId: string; groupId: string | null; squadIds: string[] };
+type RosterTeen = {
+  id: string;
+  name: string;
+  baseId: string;
+  groupId: string | null;
+  squadIds: string[];
+  /** Status today - engagement / drop-off only report on teens who are ACTIVE now. */
+  activeNow: boolean;
+  /** dateJoined ?? createdAt */
+  joinedAt: Date;
+  /** First day they were no longer on the roster (graduatedAt / leftAt), or null if still on it. */
+  offAt: Date | null;
+};
 
 type ContextActivity = {
   id: string;
@@ -228,6 +358,7 @@ type ContextActivity = {
   type: string;
   date: Date;
   baseId: string | null;
+  baseName: string | null;
   groupIds: string[];
   attendees: Set<string>;
   recorded: boolean;
@@ -235,10 +366,35 @@ type ContextActivity = {
 
 async function loadRoster(baseId: string | null | undefined, f: GroupFilter): Promise<RosterTeen[]> {
   const teens = await prisma.teen.findMany({
-    where: { baseId: baseId ?? undefined, ...activeTeenFilter, ...teenGroupWhere(f) },
-    select: { id: true, name: true, baseId: true, groupId: true, squadMemberships: { select: { groupId: true } } },
+    where: { baseId: baseId ?? undefined, ...attendanceRosterWhere, ...teenGroupWhere(f) },
+    select: {
+      id: true,
+      name: true,
+      baseId: true,
+      groupId: true,
+      status: true,
+      dateJoined: true,
+      createdAt: true,
+      graduatedAt: true,
+      leftAt: true,
+      squadMemberships: { select: { groupId: true } },
+    },
   });
-  return teens.map((t) => ({ id: t.id, name: t.name, baseId: t.baseId, groupId: t.groupId, squadIds: t.squadMemberships.map((m) => m.groupId) }));
+  return teens.map((t) => {
+    // A GRADUATED/LEFT teen with no recorded date is treated as already off the roster.
+    const graduatedAt = t.status === "GRADUATED" ? (t.graduatedAt ?? new Date(0)) : null;
+    const leftAt = t.status === "LEFT" ? (t.leftAt ?? new Date(0)) : null;
+    return {
+      id: t.id,
+      name: t.name,
+      baseId: t.baseId,
+      groupId: t.groupId,
+      squadIds: t.squadMemberships.map((m) => m.groupId),
+      activeNow: t.status === "ACTIVE",
+      joinedAt: t.dateJoined ?? t.createdAt,
+      offAt: graduatedAt ?? leftAt,
+    };
+  });
 }
 
 async function loadActivities({
@@ -262,6 +418,7 @@ async function loadActivities({
       type: true,
       date: true,
       baseId: true,
+      base: { select: { name: true } },
       groups: { select: { id: true } },
       teenParticipation: {
         where: { attended: true, ...(hasGroupFilter(f) ? { teen: teenGroupWhere(f) } : {}) },
@@ -278,14 +435,21 @@ async function loadActivities({
     type: a.type,
     date: a.date,
     baseId: a.baseId,
+    baseName: a.base?.name ?? null,
     groupIds: a.groups.map((g) => g.id),
     attendees: new Set(a.teenParticipation.map((p) => p.teenId)),
     recorded: a._count.teenParticipation > 0,
   }));
 }
 
+/** On the roster on the activity's date: joined on/before it, not yet graduated/left. */
+function onRosterAt(teen: RosterTeen, date: Date) {
+  return teen.joinedAt <= date && (!teen.offAt || teen.offAt > date);
+}
+
 function isExpected(activity: ContextActivity, teen: RosterTeen) {
   if (activity.baseId && activity.baseId !== teen.baseId) return false;
+  if (!onRosterAt(teen, activity.date)) return false;
   if (!activity.groupIds.length) return true;
   if (teen.groupId && activity.groupIds.includes(teen.groupId)) return true;
   return teen.squadIds.some((id) => activity.groupIds.includes(id));
@@ -300,6 +464,9 @@ export type AttendanceTrendPoint = {
   name: string;
   date: string;
   type: string;
+  /** null = cross-base activity (lets the all-bases chart split one series per base, #22). */
+  baseId: string | null;
+  baseName: string | null;
   attended: number;
   expected: number;
   newCount: number;
@@ -351,6 +518,8 @@ export async function getAttendanceTrend(
       name: activity.name,
       date: activity.date.toISOString(),
       type: activity.type,
+      baseId: activity.baseId,
+      baseName: activity.baseName,
       attended: activity.attendees.size,
       expected: expectedTeens.length,
       newCount,
@@ -461,7 +630,9 @@ export async function getAttendanceDropoff({
   const attendedBefore = new Set<string>();
   const attendedInPeriod = new Set<string>();
 
-  for (const teen of roster) {
+  // Only teens who are ACTIVE today can need follow-up; which activities count as
+  // "expected" for them is still decided per activity date (joined by then).
+  for (const teen of roster.filter((t) => t.activeNow)) {
     const expected = recorded.filter((a) => isExpected(a, teen));
     let streak = 0;
     let lastAttended: Date | null = null;
@@ -507,13 +678,17 @@ const ENGAGEMENT_ORDER: EngagementBucket[] = ["Regular", "Occasional", "Rarely",
 // donut, which only reflected a rarely-edited status field (almost always ACTIVE).
 export async function getEngagement(scope: AnalyticsScope & { activityType?: string }): Promise<Engagement> {
   // Group filter narrows the roster; every activity a teen was expected at still counts.
-  const { platoonIds, squadIds, ...activityScope } = scope;
-  const [activities, roster] = await Promise.all([loadActivities(activityScope), loadRoster(scope.baseId, { platoonIds, squadIds })]);
+  const { platoonIds, squadIds, leaderGroupIds, ...activityScope } = scope;
+  const [activities, roster] = await Promise.all([loadActivities(activityScope), loadRoster(scope.baseId, { platoonIds, squadIds, leaderGroupIds })]);
   const recorded = activities.filter((a) => a.recorded);
 
   const counts = new Map<EngagementBucket, number>();
   const notSeen: { id: string; name: string }[] = [];
-  for (const teen of roster) {
+  // Buckets describe teens who are ACTIVE today; each teen's share is over the recorded
+  // activities they were expected at *on those dates* (so a November joiner isn't marked
+  // down for June services they couldn't have attended).
+  const activeRoster = roster.filter((t) => t.activeNow);
+  for (const teen of activeRoster) {
     const expected = recorded.filter((a) => isExpected(a, teen));
     let bucket: EngagementBucket;
     if (!expected.length) bucket = "No activities yet";
@@ -530,24 +705,26 @@ export async function getEngagement(scope: AnalyticsScope & { activityType?: str
 
   return {
     buckets: ENGAGEMENT_ORDER.filter((b) => counts.has(b)).map((bucket) => ({ bucket, count: counts.get(bucket) ?? 0 })),
-    totalActive: roster.length,
+    totalActive: activeRoster.length,
     notSeen: notSeen.sort((a, b) => a.name.localeCompare(b.name)).slice(0, 50),
   };
 }
 
 export type MembershipGrowth = {
-  trend: { month: string; added: number; total: number }[];
+  trend: { month: string; added: number; graduated: number; left: number; total: number }[];
   statusSnapshot: { status: string; count: number }[];
 };
 
-// `added` = teens who joined in the month; `total` = members on the books at the end
-// of that month (joined by then, not deleted, not LEFT). Join date falls back to the
-// record's creation date for teens imported without a dateJoined.
+// `added` = teens who joined in the month; `graduated` / `left` = teens who graduated /
+// left in it; `total` = members on the books at the end of that month (joined by then, not
+// deleted, and not yet graduated or left). Graduates and leavers therefore still count in
+// the months before they went (S19: LEFT teens used to be dropped from every month). Join
+// date falls back to the record's creation date for teens imported without a dateJoined.
 export async function getMembershipGrowth({ baseId, from, to, ...f }: AnalyticsScope): Promise<MembershipGrowth> {
   const [teens, statusGroups] = await Promise.all([
     prisma.teen.findMany({
-      where: { baseId: baseId ?? undefined, status: { not: "LEFT" }, ...notDeleted(false), ...teenGroupWhere(f) },
-      select: { dateJoined: true, createdAt: true },
+      where: { baseId: baseId ?? undefined, ...notDeleted(false), ...teenGroupWhere(f) },
+      select: { dateJoined: true, createdAt: true, status: true, graduatedAt: true, leftAt: true },
     }),
     prisma.teen.groupBy({
       by: ["status"],
@@ -556,15 +733,27 @@ export async function getMembershipGrowth({ baseId, from, to, ...f }: AnalyticsS
     }),
   ]);
 
-  const joinDates = teens.map((t) => t.dateJoined ?? t.createdAt);
+  const members = teens.map((t) => ({
+    joined: t.dateJoined ?? t.createdAt,
+    // A GRADUATED/LEFT teen with no recorded date is treated as already off the roster.
+    graduatedAt: t.status === "GRADUATED" ? (t.graduatedAt ?? new Date(0)) : null,
+    leftAt: t.status === "LEFT" ? (t.leftAt ?? new Date(0)) : null,
+  }));
+  const offAt = (t: (typeof members)[number]) => t.graduatedAt ?? t.leftAt;
   const trend = enumerateMonths(from, to).map((month) => {
     const [y, m] = month.split("-").map(Number);
     const monthStart = new Date(Date.UTC(y, m - 1, 1));
     const monthEnd = new Date(Date.UTC(y, m, 1));
+    const inWindow = (d: Date) => d >= monthStart && d < monthEnd && d >= from && d < to;
     return {
       month,
-      added: joinDates.filter((d) => d >= monthStart && d < monthEnd && d >= from && d < to).length,
-      total: joinDates.filter((d) => d < monthEnd).length,
+      added: members.filter((t) => inWindow(t.joined)).length,
+      graduated: members.filter((t) => t.graduatedAt && inWindow(t.graduatedAt)).length,
+      left: members.filter((t) => t.leftAt && inWindow(t.leftAt)).length,
+      total: members.filter((t) => {
+        const off = offAt(t);
+        return t.joined < monthEnd && (!off || off >= monthEnd);
+      }).length,
     };
   });
   const statusSnapshot = statusGroups.map((g) => ({ status: g.status, count: g._count._all }));

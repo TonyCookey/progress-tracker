@@ -49,7 +49,15 @@ async function seedRefData() {
     create: { key: "default", sectionsJson: defaultReportSections },
   });
 
-  console.log("✅ RefData + ReportTemplateConfig seeded successfully");
+  // Singleton app settings (S19). update: {} so a redeploy never resets a SUPERADMIN's choice;
+  // default crossBaseReads=false keeps leaders restricted to their own base.
+  await prisma.appSettings.upsert({
+    where: { key: "default" },
+    update: {},
+    create: { key: "default", crossBaseReads: false },
+  });
+
+  console.log("✅ RefData + ReportTemplateConfig + AppSettings seeded successfully");
 }
 
 seedRefData()

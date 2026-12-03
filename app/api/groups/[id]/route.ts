@@ -1,36 +1,42 @@
 import { prisma } from "@/lib/prisma";
+import { onRosterWhere } from "@/lib/teens";
 import { NextResponse } from "next/server";
-import { requireSession, requireRole, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { requireSession, requireRole, assertBaseAccess, handleApiError, ApiError } from "@/lib/auth";
+import { MANAGER_ROLES } from "@/lib/roles";
 import { updateGroupSchema } from "@/lib/validation/group";
 import { parseOrThrow } from "@/lib/validation/parse";
 import { notDeleted } from "@/lib/softDelete";
 import { safeUserSelect } from "@/lib/users";
 import { assertUsersInBase } from "@/lib/validateBaseRefs";
+import { readScope, assertBaseRead, allowArchived } from "@/lib/access";
 
 // Reads the session (headers), so it must never be prerendered at build time.
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request, { params }: { params: { id: string } }) {
   try {
-    await requireSession();
+    const session = await requireSession();
+    const scope = await readScope(session);
     const { searchParams } = new URL(req.url);
-    const includeArchived = searchParams.get("includeArchived") === "true";
+    const includeArchived = allowArchived(scope, searchParams.get("includeArchived"));
 
     const group = await prisma.group.findFirst({
       where: { id: params.id, ...notDeleted(includeArchived) },
       include: {
         // Soft-deleted teens/support-generals must not appear as active roster
         // members just because the parent group itself wasn't deleted.
-        teens: { where: notDeleted(includeArchived) },
+        teens: { where: notDeleted(includeArchived), orderBy: { name: "asc" } },
         base: true,
         activities: { where: notDeleted(includeArchived), orderBy: { date: "asc" } },
         leader: { select: safeUserSelect },
-        members: { where: { teen: notDeleted(includeArchived) }, include: { teen: true } },
+        members: { where: { teen: notDeleted(includeArchived) }, include: { teen: true }, orderBy: { teen: { name: "asc" } } },
         support: { where: { user: notDeleted(includeArchived) }, include: { user: { select: safeUserSelect } } },
       },
     });
 
     if (!group) return NextResponse.json("Group not found", { status: 404 });
+    if (!scope.groupIds) assertBaseRead(scope, group.baseId);
+    else if (!scope.groupIds.includes(group.id)) throw new ApiError(404, "Not found");
 
     // `leader` is a required to-one relation, so Prisma can't filter it out via
     // `include`'s `where` — null it out manually if that general was soft-deleted.
@@ -67,7 +73,7 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
   try {
     // Reassigning leadership/support is more consequential than a routine edit
     // (e.g. teen contact info), so gate it like offerings: SUPERADMIN or GENERAL only.
-    const session = await requireRole(["SUPERADMIN", "GENERAL"]);
+    const session = await requireRole(MANAGER_ROLES);
     const data = parseOrThrow(updateGroupSchema, await req.json());
 
     const existingGroup = await prisma.group.findUnique({ where: { id: params.id } });
@@ -110,7 +116,7 @@ export async function DELETE(_req: Request, { params }: { params: { id: string }
 
     const activeMemberCount =
       group.type === "PLATOON"
-        ? await prisma.teen.count({ where: { groupId: params.id, deletedAt: null } })
+        ? await prisma.teen.count({ where: { groupId: params.id, ...onRosterWhere } })
         : await prisma.groupMember.count({ where: { groupId: params.id, teen: { deletedAt: null } } });
 
     if (activeMemberCount > 0) {

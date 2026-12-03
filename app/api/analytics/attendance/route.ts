@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { requireSession, assertBaseAccess, handleApiError } from "@/lib/auth";
+import { requireSession, handleApiError } from "@/lib/auth";
+import { readScope, analyticsBaseId, leaderFilter } from "@/lib/access";
 import { getAttendanceTrend, attendanceByTypeFromPoints } from "@/lib/analytics";
 import { attendanceQuerySchema, resolveDateRange } from "@/lib/validation/analytics";
 import { parseOrThrow } from "@/lib/validation/parse";
@@ -13,12 +14,12 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const query = parseOrThrow(attendanceQuerySchema, Object.fromEntries(searchParams));
 
-    let baseId = query.baseId ?? null;
-    if (session.user.role !== "SUPERADMIN") baseId = session.user.baseId;
-    if (baseId) assertBaseAccess(session, baseId);
+    // Cross-base read rule (lib/access.ts); missing baseId → own base for non-SUPERADMIN.
+    const scope = await readScope(session);
+    const baseId = analyticsBaseId(scope, query.baseId);
 
     const { from, to } = resolveDateRange(query);
-    const groups = { platoonIds: query.platoonIds, squadIds: query.squadIds };
+    const groups = { platoonIds: query.platoonIds, squadIds: query.squadIds, ...leaderFilter(scope) };
     const result = await getAttendanceTrend({ baseId, activityType: query.activityType, from, to, ...groups });
 
     // byType is a full breakdown across all activity types for the period, so it's

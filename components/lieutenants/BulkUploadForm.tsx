@@ -1,93 +1,86 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowUpTrayIcon } from "@heroicons/react/24/outline";
+import { useBases } from "@/lib/hooks/useBases";
+import { readApiError } from "@/lib/apiErrors";
 import Card from "@/components/ui/Card";
-import Input from "@/components/ui/Input";
-import Button from "@/components/ui/Button";
+import Select from "@/components/ui/Select";
+import { FieldLabel, FieldMessage } from "@/components/ui/Field";
+import { FormActions } from "@/components/ui/Form";
+import { useToast } from "@/components/ui/Toast";
 
-type UploadResult = {
-  inserted?: number;
-  invalid?: number;
-  skipped: string[];
-  message: string;
-};
+type UploadResult = { inserted?: number; invalid?: number; skipped: string[]; message: string };
 
-export default function BulkTeenUploadForm() {
+export default function BulkUploadForm() {
+  const toast = useToast();
+  const { bases, isSuperAdmin, ownBaseId } = useBases();
+  const fileRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [baseId, setBaseId] = useState("");
+  const [errors, setErrors] = useState<{ file?: string; baseId?: string }>({});
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<UploadResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  useEffect(() => {
+    if (!isSuperAdmin) setBaseId(ownBaseId);
+  }, [isSuperAdmin, ownBaseId]);
+
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    if (!file || !baseId) {
-      setError("Please select a base and a CSV file");
-      return;
-    }
-
+    const found = { file: file ? undefined : "Choose a CSV file", baseId: baseId ? undefined : "Base is required" };
+    setErrors(found);
+    if (found.file || found.baseId) return;
     setLoading(true);
-    setError(null);
     setResult(null);
-
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("baseId", baseId);
-
     try {
-      const res = await fetch("/api/bulk-upload/teens", {
-        method: "POST",
-        body: formData,
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.error || "Upload failed");
-      }
-
-      setResult(data);
-    } catch (err: any) {
-      setError(err.message || "Something went wrong");
+      const body = new FormData();
+      body.append("file", file!);
+      body.append("baseId", baseId);
+      const res = await fetch("/api/bulk-upload/teens", { method: "POST", body });
+      if (!res.ok) return void toast.error((await readApiError(res, "Couldn't upload the file")).message);
+      setResult(await res.json());
+      setFile(null);
+      if (fileRef.current) fileRef.current.value = "";
+    } catch {
+      toast.error("Couldn't reach the server. Try again.");
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <Card padded>
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {/* Base selection (simple for now) */}
-        <Input label="Base" type="text" placeholder="Enter baseId" value={baseId} onChange={(e) => setBaseId(e.target.value)} />
-
-        {/* CSV file */}
-        <div>
-          <label className="block text-sm font-medium text-neutral-700 mb-1">CSV File</label>
-          <input
-            type="file"
-            accept=".csv"
-            onChange={(e) => setFile(e.target.files?.[0] || null)}
-            className="w-full text-sm text-neutral-700 file:mr-3 file:py-2 file:px-4 file:rounded-pill file:border-0 file:bg-accent-50 file:text-accent-700 file:font-medium hover:file:bg-accent-100"
-          />
-        </div>
-
-        {/* Error */}
-        {error && <p className="text-sm text-danger-500">{error}</p>}
-
-        {/* Success */}
-        {result && (
-          <div className="text-sm text-success-700 bg-success-50 p-3 rounded-lg">
-            <p>{result.message}</p>
-            {typeof result.inserted === "number" && <p>Inserted: {result.inserted}</p>}
-            <p>Skipped as duplicates: {result.skipped.length}</p>
-            {result.skipped.length > 0 && <p className="text-xs text-success-600 mt-1">{result.skipped.join(", ")}</p>}
+    <Card>
+      <form onSubmit={submit} noValidate>
+        <div className="space-y-4">
+          <Select id="bulk-base" label="Base" isRequired error={errors.baseId} value={baseId} onChange={(e) => setBaseId(e.target.value)}>
+            <option value="">Select a base</option>
+            {bases.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </Select>
+          <div>
+            <FieldLabel htmlFor="bulk-file" isRequired>
+              CSV file
+            </FieldLabel>
+            <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-dashed border-neutral-300 bg-neutral-50 px-4 py-4 text-sm text-neutral-600 hover:border-accent-400 focus-within:ring-2 focus-within:ring-accent-400">
+              <ArrowUpTrayIcon className="h-5 w-5 shrink-0 text-neutral-400" />
+              <span className="min-w-0 truncate">{file ? file.name : "Choose a file"}</span>
+              <input id="bulk-file" ref={fileRef} type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            </label>
+            <FieldMessage error={errors.file} hint="Two columns: name and gender. Names already in the base are skipped." />
           </div>
-        )}
-
-        <Button type="submit" disabled={loading} className="w-full">
-          {loading ? "Uploading..." : "Upload CSV"}
-        </Button>
+          {result && (
+            <div role="status" className="rounded-lg bg-success-50 p-3 text-sm text-success-700">
+              <p className="font-medium">{result.inserted ? `${result.inserted} added.` : "Nobody was added."}</p>
+              {!!result.invalid && <p>{result.invalid} rows had no name or gender.</p>}
+              {result.skipped.length > 0 && <p>Already in this base: {result.skipped.join(", ")}</p>}
+            </div>
+          )}
+        </div>
+        <FormActions isSubmitting={loading} submitLabel="Upload" submittingLabel="Uploading…" />
       </form>
     </Card>
   );

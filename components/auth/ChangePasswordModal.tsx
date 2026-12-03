@@ -1,114 +1,71 @@
 "use client";
 
 import { useState } from "react";
+import { signOut } from "next-auth/react";
 import Modal from "@/components/ui/Modal";
-import Input from "@/components/ui/Input";
-import Button from "@/components/ui/Button";
+import PasswordInput from "@/components/ui/PasswordInput";
+import { FormActions } from "@/components/ui/Form";
 
-export default function ChangePasswordModal({
-  isOpen,
-  onClose,
-  onSubmit,
-}: Readonly<{ isOpen: boolean; onClose: () => void; onSubmit: (oldPassword: string, newPassword: string) => Promise<void> }>) {
+/** Changes the signed-in person's own password, then signs them out to use the new one. */
+export default function ChangePasswordModal({ userId, isOpen, onClose }: Readonly<{ userId: string; isOpen: boolean; onClose: () => void }>) {
   const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [showOldPassword, setShowOldPassword] = useState(false);
-  const [showNewPassword, setShowNewPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [show, setShow] = useState(false);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [success, setSuccess] = useState("");
+  const [saving, setSaving] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const close = () => {
+    if (saving) return;
+    setOldPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setShow(false);
+    setError("");
+    onClose();
+  };
+
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    setSuccess("");
-    if (newPassword !== confirmPassword) {
-      setError("Passwords do not match");
-      return;
-    }
-    setLoading(true);
+    if (!oldPassword) return setError("Enter your current password.");
+    if (newPassword.length < 8) return setError("Use at least 8 characters for the new password.");
+    if (newPassword !== confirmPassword) return setError("The new passwords don't match.");
+    if (newPassword === oldPassword) return setError("Choose a password different from the current one.");
+    setSaving(true);
     try {
-      await onSubmit(oldPassword, newPassword);
-      setSuccess("Password updated successfully!");
-      setOldPassword("");
-      setNewPassword("");
-      setConfirmPassword("");
-    } catch (err: any) {
-      setError(err.message || "Failed to update password");
+      const res = await fetch(`/api/generals/${userId}/change-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ oldPassword, newPassword }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.message || "Couldn't update your password.");
+        return;
+      }
+      await signOut({ callbackUrl: "/auth/login" });
+    } catch {
+      setError("Couldn't reach the server. Try again.");
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
-  if (!isOpen) return null;
-
+  const shared = { revealed: show, onRevealedChange: setShow };
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Change Password" size="md">
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="relative">
-          <Input
-            id="oldPassword"
-            label="Current Password"
-            type={showOldPassword ? "text" : "password"}
-            className="pr-16"
-            value={oldPassword}
-            onChange={(e) => setOldPassword(e.target.value)}
-            required
-          />
-          <button
-            type="button"
-            onClick={() => setShowOldPassword((prev) => !prev)}
-            className="absolute right-3 top-9 text-sm text-neutral-500"
-            tabIndex={-1}
-          >
-            {showOldPassword ? "Hide" : "Show"}
-          </button>
-        </div>
-        <div className="relative">
-          <Input
-            id="newPassword"
-            label="New Password"
-            type={showNewPassword ? "text" : "password"}
-            className="pr-16"
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            required
-          />
-          <button
-            type="button"
-            onClick={() => setShowNewPassword((prev) => !prev)}
-            className="absolute right-3 top-9 text-sm text-neutral-500"
-            tabIndex={-1}
-          >
-            {showNewPassword ? "Hide" : "Show"}
-          </button>
-        </div>
-        <div className="relative">
-          <Input
-            id="confirmPassword"
-            label="Confirm New Password"
-            type={showConfirmPassword ? "text" : "password"}
-            className="pr-16"
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            required
-          />
-          <button
-            type="button"
-            onClick={() => setShowConfirmPassword((prev) => !prev)}
-            className="absolute right-3 top-9 text-sm text-neutral-500"
-            tabIndex={-1}
-          >
-            {showConfirmPassword ? "Hide" : "Show"}
-          </button>
-        </div>
-        {error && <p className="text-danger-500 text-sm">{error}</p>}
-        {success && <p className="text-success-700 text-sm">{success}</p>}
-        <Button type="submit" className="w-full" disabled={loading} isLoading={loading}>
-          {loading ? "Updating..." : "Update Password"}
-        </Button>
+    <Modal isOpen={isOpen} onClose={close} title="Change password" size="md">
+      <form onSubmit={submit} className="space-y-4" noValidate>
+        <PasswordInput id="oldPassword" label="Current password" autoComplete="current-password" value={oldPassword} onChange={(e) => setOldPassword(e.target.value)} {...shared} />
+        <PasswordInput id="newPassword" label="New password" hint="At least 8 characters" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} {...shared} />
+        <PasswordInput id="confirmPassword" label="Confirm new password" autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} {...shared} />
+        {error && (
+          <p className="text-sm text-danger-500" role="alert">
+            {error}
+          </p>
+        )}
+        <p className="text-xs text-neutral-500">You&apos;ll be signed out to sign in with the new password.</p>
+        <FormActions onCancel={close} isSubmitting={saving} submitLabel="Change password" submittingLabel="Saving…" />
       </form>
     </Modal>
   );

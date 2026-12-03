@@ -2,7 +2,7 @@ import { z } from "zod";
 import { optionalDate } from "./parse";
 
 const sharedFields = {
-  name: z.string().min(1, "Name is required"),
+  name: z.string().trim().min(1, "Name is required"),
   gender: z.string().optional().nullable(),
   phone: z.string().optional().nullable(),
   dateOfBirth: optionalDate(),

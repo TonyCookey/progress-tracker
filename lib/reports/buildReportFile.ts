@@ -1,5 +1,7 @@
 import type { Base, MonthlyReport } from "@prisma/client";
-import { buildMonthlyReportPptx } from "@/lib/reports/generatePptx";
+import { buildMonthlyReportPptx, writePptx } from "@/lib/reports/generatePptx";
+import { buildLegacyReportPptx } from "@/lib/reports/legacyPptx";
+import { isRichText, richTextToPlain } from "@/lib/richText";
 import type { MonthlyReportData } from "@/lib/reports/monthly";
 
 export const PPTX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
@@ -12,8 +14,9 @@ export function reportFileName(base: Pick<Base, "name" | "label">, month: number
   return `${(base.label ?? base.name).replace(/\s+/g, "-")}-${year}-${String(month).padStart(2, "0")}.pptx`;
 }
 
+// "-v2": regenerating a month first made in the old layout never overwrites that archived file.
 export function reportFileKey(baseId: string, month: number, year: number) {
-  return `reports/monthly/${baseId}/${year}-${String(month).padStart(2, "0")}.pptx`;
+  return `reports/monthly/${baseId}/${year}-${String(month).padStart(2, "0")}-v2.pptx`;
 }
 
 // One place that turns a saved report (narrative + finances) and its auto figures into
@@ -31,7 +34,7 @@ export async function buildReportBuffer({
   auto: MonthlyReportData;
   draft: MonthlyReport | null;
 }): Promise<Buffer> {
-  const pptx = buildMonthlyReportPptx({
+  const shared = {
     baseLabel: base.label ?? base.name,
     baseName: base.name,
     month,
@@ -41,15 +44,25 @@ export async function buildReportBuffer({
     income: Number(draft?.income ?? auto.offeringsTotal.total),
     expenseItems: (draft?.expenseItems as { description: string; amount: number }[] | null) ?? [],
     theme: draft?.theme ?? "",
-    executiveSummary: draft?.executiveSummary ?? "",
-    issues: draft?.issues ?? "",
-    alternativeChurches: draft?.alternativeChurches ?? "",
     sundayTeaching: draft?.sundayTeaching ?? "",
-    description: draft?.description ?? "",
     victories: (draft?.victories as string[] | null) ?? [],
     challenges: (draft?.challenges as string[] | null) ?? [],
     plans: (draft?.plans as string[] | null) ?? [],
     updateOnTeens: draft?.updateOnTeens ?? "",
-  });
-  return (await pptx.write({ outputType: "nodebuffer" })) as Buffer;
+  };
+  const plain = (v: string) => (isRichText(v) ? richTextToPlain(v) : v);
+  const pptx =
+    auto.version === 2
+      ? buildMonthlyReportPptx(shared)
+      : // Generated before the redesign: rebuild it as it was sent.
+        buildLegacyReportPptx({
+          ...shared,
+          sundayTeaching: plain(shared.sundayTeaching),
+          updateOnTeens: plain(shared.updateOnTeens),
+          executiveSummary: draft?.executiveSummary ?? "",
+          issues: draft?.issues ?? "",
+          alternativeChurches: draft?.alternativeChurches ?? "",
+          description: draft?.description ?? "",
+        });
+  return writePptx(pptx);
 }
