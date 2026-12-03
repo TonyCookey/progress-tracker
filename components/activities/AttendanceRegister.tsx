@@ -1,5 +1,6 @@
 "use client";
 
+import { sortName } from "@/lib/names";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { MagnifyingGlassIcon, UserPlusIcon, CheckIcon } from "@heroicons/react/24/outline";
@@ -55,7 +56,7 @@ function toPeople(kind: Kind, data: any[]): { people: Person[]; attended: Record
     if (kind === "teen") {
       return {
         id: row.id,
-        name: row.name,
+        name: sortName(row.name),
         subtitle: row.platoon?.name ?? null,
         groupKey: row.platoon?.id ?? "",
         imageKey: row.imageKey ?? null,
@@ -64,11 +65,14 @@ function toPeople(kind: Kind, data: any[]): { people: Person[]; attended: Record
         marked: !!row.participationId,
       } as Person;
     }
-    return { id: row.id, name: row.name, subtitle: row.role ?? null, marked: !!row.participationId } as Person;
+    return { id: row.id, name: sortName(row.name), subtitle: row.role ?? null, marked: !!row.participationId } as Person;
   });
-  people.sort((a, b) => a.name.localeCompare(b.name));
+  people.sort(byName);
   return { people, attended };
 }
+
+// Alphabetical whatever the spacing or capitals: some older names were saved with stray spaces.
+const byName = (a: { name: string }, b: { name: string }) => sortName(a.name).localeCompare(sortName(b.name), "en", { sensitivity: "base" });
 
 function useRegister(activityId: string, kind: Kind, readOnly: boolean) {
   const toast = useToast();
@@ -222,7 +226,7 @@ function useRegister(activityId: string, kind: Kind, readOnly: boolean) {
 
   const addPerson = useCallback(
     (person: Person) => {
-      setPeople((prev) => (prev.some((p) => p.id === person.id) ? prev : [...prev, person].sort((a, b) => a.name.localeCompare(b.name))));
+      setPeople((prev) => (prev.some((p) => p.id === person.id) ? prev : [...prev, person].sort(byName)));
       saved.current[person.id] = false;
       setMany([person.id], true);
     },

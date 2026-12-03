@@ -25,11 +25,11 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
       include: {
         // Soft-deleted teens/support-generals must not appear as active roster
         // members just because the parent group itself wasn't deleted.
-        teens: { where: notDeleted(includeArchived) },
+        teens: { where: notDeleted(includeArchived), orderBy: { name: "asc" } },
         base: true,
         activities: { where: notDeleted(includeArchived), orderBy: { date: "asc" } },
         leader: { select: safeUserSelect },
-        members: { where: { teen: notDeleted(includeArchived) }, include: { teen: true } },
+        members: { where: { teen: notDeleted(includeArchived) }, include: { teen: true }, orderBy: { teen: { name: "asc" } } },
         support: { where: { user: notDeleted(includeArchived) }, include: { user: { select: safeUserSelect } } },
       },
     });

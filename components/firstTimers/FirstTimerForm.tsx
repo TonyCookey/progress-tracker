@@ -1,12 +1,14 @@
 "use client";
 
 import { useForm } from "react-hook-form";
-import { useState, useEffect } from "react";
-import { useSession } from "next-auth/react";
-import Input from "@/components/ui/Input";
+import { useBases } from "@/lib/hooks/useBases";
+import { useSyncSelectValue } from "@/lib/hooks/useSyncSelectValue";
+import { applyFieldErrors, readApiError } from "@/lib/apiErrors";
+import Checkbox from "@/components/ui/Checkbox";
+import Input, { PhoneInput } from "@/components/ui/Input";
 import Select from "@/components/ui/Select";
 import Textarea from "@/components/ui/Textarea";
-import Button from "@/components/ui/Button";
+import { FormActions, FormBody, FormSection } from "@/components/ui/Form";
 import { useToast } from "@/components/ui/Toast";
 
 export type FirstTimer = {
@@ -49,21 +51,22 @@ type FormData = {
   notes: string;
 };
 
+const FIELDS = ["name", "gender", "phone", "email", "address", "dateOfBirth", "school", "guardianName", "guardianPhone", "baseId", "visitDate", "invitedBy", "howHeard", "followedUp", "returned", "notes"] as const;
+
 const toDateInput = (v: string | null | undefined) => (v ? v.slice(0, 10) : "");
 
-export default function FirstTimerForm({ firstTimer, onSuccess }: { firstTimer?: FirstTimer; onSuccess: () => void }) {
+export default function FirstTimerForm({ firstTimer, onSuccess, onCancel }: { firstTimer?: FirstTimer; onSuccess: () => void; onCancel: () => void }) {
   const isEdit = !!firstTimer;
-  const { data: session } = useSession();
-  const isSuperAdmin = session?.user?.role === "SUPERADMIN";
+  const { bases, isSuperAdmin, ownBaseId } = useBases();
+  const initialBase = firstTimer?.baseId ?? ownBaseId;
   const toast = useToast();
-  const [loading, setLoading] = useState(false);
-  const [bases, setBases] = useState<{ id: string; name: string }[]>([]);
 
   const {
     register,
     handleSubmit,
-    reset,
-    formState: { errors },
+    setError,
+    setValue,
+    formState: { errors, isSubmitting },
   } = useForm<FormData>({
     defaultValues: {
       name: firstTimer?.name ?? "",
@@ -75,7 +78,7 @@ export default function FirstTimerForm({ firstTimer, onSuccess }: { firstTimer?:
       school: firstTimer?.school ?? "",
       guardianName: firstTimer?.guardianName ?? "",
       guardianPhone: firstTimer?.guardianPhone ?? "",
-      baseId: firstTimer?.baseId ?? session?.user?.baseId ?? "",
+      baseId: initialBase,
       visitDate: toDateInput(firstTimer?.visitDate) || new Date().toISOString().slice(0, 10),
       invitedBy: firstTimer?.invitedBy ?? "",
       howHeard: firstTimer?.howHeard ?? "",
@@ -85,113 +88,74 @@ export default function FirstTimerForm({ firstTimer, onSuccess }: { firstTimer?:
     },
   });
 
-  useEffect(() => {
-    if (!isSuperAdmin) return;
-    fetch("/api/bases")
-      .then((res) => res.json())
-      .then((list) => {
-        setBases(list);
-        // Re-apply the base once options exist so the <select> shows the current value.
-        if (firstTimer?.baseId) reset((vals) => ({ ...vals, baseId: firstTimer.baseId }));
-      });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isSuperAdmin]);
+  useSyncSelectValue(bases, setValue, "baseId", initialBase);
 
   const onSubmit = async (data: FormData) => {
-    setLoading(true);
     try {
       const res = await fetch(isEdit ? `/api/first-timers/${firstTimer!.id}` : "/api/first-timers", {
         method: isEdit ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...data, baseId: isSuperAdmin ? data.baseId : session?.user?.baseId }),
+        body: JSON.stringify({ ...data, baseId: isSuperAdmin ? data.baseId : initialBase }),
       });
       if (!res.ok) {
-        const body = await res.json().catch(() => null);
-        toast.error(body?.error ?? `Failed to save first timer (${res.status})`);
+        const { message, fieldErrors } = await readApiError(res, "Couldn't save the first timer");
+        toast.error(applyFieldErrors(setError, fieldErrors, FIELDS) ? "Please fix the highlighted fields." : message);
         return;
       }
-      toast.success(isEdit ? "First timer updated" : "First timer added");
-      if (!isEdit) reset();
+      toast.success(isEdit ? "Changes saved" : "First timer added");
       onSuccess();
-    } finally {
-      setLoading(false);
+    } catch {
+      toast.error("Couldn't reach the server. Try again.");
     }
   };
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="mt-4">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <Input label="Full Name" {...register("name", { required: true })} error={errors.name && "This field is required"} />
-
-        <Select label="Gender" {...register("gender")}>
-          <option value="">Select</option>
-          <option value="Male">Male</option>
-          <option value="Female">Female</option>
-        </Select>
-
-        <Input label="Phone" {...register("phone")} />
-        <Input label="Email" type="email" {...register("email")} />
-        <Input label="Date of Birth" type="date" {...register("dateOfBirth")} />
-        <Input label="School" {...register("school")} />
-        <Input label="Guardian Name" {...register("guardianName")} />
-        <Input label="Guardian Phone" {...register("guardianPhone")} />
-
-        <div className="md:col-span-2">
-          <Input label="Address" {...register("address")} />
-        </div>
-
-        <Input
-          label="Visit Date"
-          type="date"
-          {...register("visitDate", { required: true })}
-          error={errors.visitDate && "This field is required"}
-        />
-
-        {isSuperAdmin && (
-          <Select label="Base" {...register("baseId", { required: true })} error={errors.baseId && "This field is required"}>
-            <option value="">Select a base</option>
-            {bases.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
+    <form onSubmit={handleSubmit(onSubmit)} noValidate>
+      <FormBody>
+        <FormSection title="Personal details">
+          <Input label="Full name" isRequired autoComplete="off" error={errors.name?.message} {...register("name", { validate: (v) => !!v.trim() || "Name is required" })} />
+          <Select label="Gender" error={errors.gender?.message} {...register("gender")}>
+            <option value="">Not set</option>
+            <option value="Male">Male</option>
+            <option value="Female">Female</option>
+          </Select>
+          <PhoneInput label="Phone" autoComplete="off" error={errors.phone?.message} {...register("phone")} />
+          <Input label="Email" type="email" autoComplete="off" error={errors.email?.message} {...register("email")} />
+          <Input label="Date of birth" type="date" error={errors.dateOfBirth?.message} {...register("dateOfBirth")} />
+          <Input label="School" error={errors.school?.message} {...register("school")} />
+          <Input label="Address" wrapperClassName="md:col-span-2" error={errors.address?.message} {...register("address")} />
+        </FormSection>
+        <FormSection title="Guardian">
+          <Input label="Guardian name" error={errors.guardianName?.message} {...register("guardianName")} />
+          <PhoneInput label="Guardian phone" autoComplete="off" error={errors.guardianPhone?.message} {...register("guardianPhone")} />
+        </FormSection>
+        <FormSection title="Visit">
+          <Input label="Visit date" type="date" isRequired error={errors.visitDate?.message} {...register("visitDate", { required: "Visit date is required" })} />
+          {isSuperAdmin && (
+            <Select label="Base" isRequired error={errors.baseId?.message} {...register("baseId", { required: "Base is required" })}>
+              <option value="">Select a base</option>
+              {bases.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </Select>
+          )}
+          <Input label="Invited by" error={errors.invitedBy?.message} {...register("invitedBy")} />
+          <Select label="How did they hear about us?" error={errors.howHeard?.message} {...register("howHeard")}>
+            <option value="">Not set</option>
+            {["Invited by a friend", "Family", "Social media", "Outreach", "Walk-in", "Other"].map((o) => (
+              <option key={o}>{o}</option>
             ))}
           </Select>
-        )}
-
-        <Input label="Invited By" {...register("invitedBy")} />
-
-        <Select label="How did they hear about us?" {...register("howHeard")}>
-          <option value="">Select</option>
-          <option value="Invited by a friend">Invited by a friend</option>
-          <option value="Family">Family</option>
-          <option value="Social media">Social media</option>
-          <option value="Outreach">Outreach</option>
-          <option value="Walk-in">Walk-in</option>
-          <option value="Other">Other</option>
-        </Select>
-
-        <div className="flex items-center gap-2 mt-6">
-          <input type="checkbox" {...register("followedUp")} id="ft-followedUp" className="h-4 w-4 rounded accent-accent-500" />
-          <label htmlFor="ft-followedUp" className="text-sm font-medium">
-            Followed Up
-          </label>
-        </div>
-
-        <div className="flex items-center gap-2 mt-6">
-          <input type="checkbox" {...register("returned")} id="ft-returned" className="h-4 w-4 rounded accent-accent-500" />
-          <label htmlFor="ft-returned" className="text-sm font-medium">
-            Has Returned (came again)
-          </label>
-        </div>
-
-        <div className="md:col-span-2">
-          <Textarea label="Notes" {...register("notes")} rows={3} />
-        </div>
-      </div>
-
-      <Button type="submit" className="w-full mt-4" isLoading={loading}>
-        {loading ? "Saving..." : isEdit ? "Save Changes" : "Add First Timer"}
-      </Button>
+        </FormSection>
+        <FormSection title="Follow-up">
+          <Checkbox id="ft-followedUp" label="Followed up" {...register("followedUp")} />
+          <Checkbox id="ft-returned" label="Has returned" {...register("returned")} />
+          <Textarea label="Notes" rows={3} wrapperClassName="md:col-span-2" error={errors.notes?.message} {...register("notes")} />
+        </FormSection>
+      </FormBody>
+      <FormActions sticky onCancel={onCancel} isSubmitting={isSubmitting} submitLabel={isEdit ? "Save changes" : "Add first timer"} submittingLabel="Saving…" />
     </form>
   );
 }

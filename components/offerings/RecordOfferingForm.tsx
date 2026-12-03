@@ -9,10 +9,12 @@ import Card from "@/components/ui/Card";
 import Input from "@/components/ui/Input";
 import Textarea from "@/components/ui/Textarea";
 import UiSelect from "@/components/ui/Select";
-import Button from "@/components/ui/Button";
+import BackLink from "@/components/ui/BackLink";
+import PageHeader from "@/components/ui/PageHeader";
+import { FormActions, FormBody, FormSection } from "@/components/ui/Form";
+import { useBases } from "@/lib/hooks/useBases";
 import { useToast } from "@/components/ui/Toast";
 
-type Option = { id: string; name: string };
 type RefDataOption = { id: string; key: string; label: string; active: boolean };
 
 /** The bits of an Activity the form needs (S17 link). */
@@ -74,11 +76,11 @@ export default function RecordOfferingForm({
   const isEdit = !!offering;
   const locked = !!lockedActivity;
   const embedded = locked || !!onSaved;
-  const initialBase = offering ? baseValueOf(offering) : "";
+  const { bases, isSuperAdmin, ownBaseId } = useBases();
+  const initialBase = offering ? baseValueOf(offering) : isSuperAdmin ? "" : ownBaseId;
   const {
     register,
     handleSubmit,
-    reset,
     setValue,
     watch,
     setError,
@@ -98,25 +100,18 @@ export default function RecordOfferingForm({
   const router = useRouter();
   const toast = useToast();
 
-  const [bases, setBases] = useState<Option[]>([]);
   const [offeringTypes, setOfferingTypes] = useState<RefDataOption[]>([]);
   const [activitySearch, setActivitySearch] = useState("");
   const [activities, setActivities] = useState<OfferingActivity[]>([]);
   const [activitiesLoading, setActivitiesLoading] = useState(false);
 
   useEffect(() => {
-    const fetchBases = async () => {
-      const res = await fetch("/api/bases");
-      if (!res.ok) return;
-      setBases(await res.json());
-    };
     const fetchOfferingTypes = async () => {
       const res = await fetch(`/api/refdata?category=offering_type${isEdit ? "&includeInactive=true" : ""}`);
       if (!res.ok) return;
       setOfferingTypes(await res.json());
     };
 
-    if (!locked) fetchBases();
     fetchOfferingTypes();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -204,10 +199,9 @@ export default function RecordOfferingForm({
         toast.error(Object.values(fieldErrors)[0]?.[0] ?? data.error ?? `Failed to ${isEdit ? "update" : "record"} offering`);
         return;
       }
-      reset();
-      toast.success(`Offering ${isEdit ? "updated" : "recorded"} successfully`);
+      toast.success(isEdit ? "Changes saved" : "Offering recorded");
       if (onSaved) onSaved();
-      else setTimeout(() => router.push("/dashboard/offerings"), 800);
+      else router.push("/dashboard/offerings");
     } catch (error) {
       console.error(`Failed to ${isEdit ? "update" : "record"} offering:`, error);
       toast.error(`Failed to ${isEdit ? "update" : "record"} offering`);
@@ -215,10 +209,8 @@ export default function RecordOfferingForm({
   };
 
   const typeSelect = (
-    <UiSelect id="type" label="Type" {...register("type", { required: true })} error={errors.type && "Please select a type."}>
-      <option value="" disabled>
-        Select a type
-      </option>
+    <UiSelect id="type" label="Type" isRequired {...register("type", { required: "Choose a type" })} error={errors.type?.message}>
+      <option value="">Select a type</option>
       {offeringTypes.map((t) => (
         <option key={t.id} value={t.key}>
           {t.label}
@@ -235,111 +227,92 @@ export default function RecordOfferingForm({
       step="0.01"
       min="0"
       label="Amount (₦)"
-      {...register("amount", { required: true })}
-      error={errors.amount && (errors.amount.message || "Amount is required.")}
+      isRequired
+      {...register("amount", { required: "Amount is required", validate: (v) => Number(v) >= 0 || "Amount can't be negative" })}
+      error={errors.amount?.message}
     />
   );
-  const submitLabel = isSubmitting ? (isEdit ? "Updating..." : "Recording...") : isEdit ? "Update Offering" : "Record Offering";
-
-  const body = locked ? (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-      <div className="rounded-lg bg-neutral-50 border border-neutral-100 px-3 py-2 text-sm text-neutral-700">
-        <span className="font-medium text-neutral-900">{lockedActivity!.name}</span>
-        <span className="text-neutral-500">
-          {" "}
-          · {formatDate(lockedActivity!.date)} · {lockedActivity!.isCrossBase || !lockedActivity!.baseId ? "Cross base" : lockedActivity!.base?.name ?? "Base"}
-        </span>
-        <p className="text-xs text-neutral-500 mt-1">Service, date and base are taken from this activity.</p>
-      </div>
-      {amountInput}
-      {typeSelect}
-      <Textarea id="notes" label="Notes (optional)" {...register("notes")} rows={2} />
-      <div className="flex justify-end gap-2 pt-2">
-        {onCancel && (
-          <Button type="button" variant="secondary" onClick={onCancel}>
-            Cancel
-          </Button>
-        )}
-        <Button type="submit" disabled={isSubmitting} isLoading={isSubmitting}>
-          {submitLabel}
-        </Button>
-      </div>
-    </form>
-  ) : (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-      {!embedded && <h1 className="text-lg font-semibold">{isEdit ? "Edit Offering" : "Record Offering"}</h1>}
-
-      <UiSelect id="baseId" label="Base" {...register("baseId")}>
-        <option value="">Select a Base</option>
-        <option value="cross-base">Cross Base</option>
-        {bases.map((b) => (
-          <option key={b.id} value={b.id}>
-            {b.name}
-          </option>
-        ))}
-      </UiSelect>
-
-      <div className="space-y-2">
-        <Input
-          id="activitySearch"
-          label="Activity (optional)"
-          placeholder="Search recent activities…"
-          value={activitySearch}
-          onChange={(e) => setActivitySearch(e.target.value)}
-          hint="Link this offering to the service/activity it was given at. Leave empty for e.g. month-start batched transfers."
-        />
-        <UiSelect
-          id="activityId"
-          aria-label="Activity"
-          value={activityId}
-          onChange={(e) => onPickActivity(e.target.value)}
-          error={errors.activityId?.message}
-        >
-          <option value="">{activitiesLoading ? "Loading activities…" : "Not linked to an activity"}</option>
-          {activityOptions.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name} · {formatDate(a.date)}
-              {!baseId ? ` · ${a.isCrossBase || !a.baseId ? "Cross base" : a.base?.name ?? ""}` : ""}
-            </option>
-          ))}
-        </UiSelect>
-        {!activitiesLoading && activityOptions.length === 0 && (
-          <p className="text-xs text-neutral-500">No activities found{activitySearch ? ` for “${activitySearch}”` : " for this base"}.</p>
-        )}
-      </div>
-
-      <Input
-        id="service"
-        label="Service"
-        {...register("service", { required: true })}
-        error={errors.service && (errors.service.message || "Service is required.")}
-      />
-      {amountInput}
-
-      <Textarea id="notes" label="Notes" {...register("notes")} rows={3} />
-
-      <Input
-        id="date"
-        type="date"
-        label="Date"
-        {...register("date", { required: true })}
-        error={errors.date && (errors.date.message || "Date is required.")}
-      />
-
-      {typeSelect}
-
-      <div className="flex justify-end gap-2 pt-2">
-        {onCancel && (
-          <Button type="button" variant="secondary" onClick={onCancel}>
-            Cancel
-          </Button>
-        )}
-        <Button type="submit" disabled={isSubmitting} isLoading={isSubmitting}>
-          {submitLabel}
-        </Button>
-      </div>
-    </form>
+  const actions = (
+    <FormActions sticky={locked} onCancel={onCancel ?? (embedded ? undefined : () => router.push("/dashboard/offerings"))} isSubmitting={isSubmitting} submitLabel={isEdit ? "Save changes" : "Record offering"} submittingLabel="Saving…" />
   );
 
-  return embedded ? body : <Card>{body}</Card>;
+  if (locked)
+    return (
+      <form onSubmit={handleSubmit(onSubmit)} noValidate>
+        <div className="mb-4 rounded-lg bg-neutral-50 px-3 py-2 text-sm text-neutral-700">
+          <span className="font-medium text-neutral-900">{lockedActivity!.name}</span>
+          <span className="text-neutral-500">
+            {" "}
+            · {formatDate(lockedActivity!.date)} · {lockedActivity!.isCrossBase || !lockedActivity!.baseId ? "Cross base" : (lockedActivity!.base?.name ?? "Base")}
+          </span>
+          <p className="mt-1 text-xs text-neutral-500">Service, date and base are taken from this activity.</p>
+        </div>
+        <FormBody>
+          <FormSection>
+            {amountInput}
+            {typeSelect}
+            <Textarea id="notes" label="Notes" wrapperClassName="md:col-span-2" {...register("notes")} rows={2} />
+          </FormSection>
+        </FormBody>
+        {actions}
+      </form>
+    );
+
+  const body = (
+    <form onSubmit={handleSubmit(onSubmit)} noValidate>
+      <FormBody>
+        <FormSection title="Where it was given">
+          <UiSelect id="baseId" label="Base" isRequired {...register("baseId", { required: "Base is required" })} error={errors.baseId?.message}>
+            <option value="">Select a base</option>
+            {isSuperAdmin && <option value="cross-base">Cross base</option>}
+            {bases.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </UiSelect>
+          <Input id="activitySearch" type="search" label="Find an activity" placeholder="Search recent activities…" value={activitySearch} onChange={(e) => setActivitySearch(e.target.value)} />
+          <UiSelect
+            id="activityId"
+            label="Activity"
+            wrapperClassName="md:col-span-2"
+            value={activityId}
+            onChange={(e) => onPickActivity(e.target.value)}
+            error={errors.activityId?.message}
+            hint={
+              !activitiesLoading && !activityOptions.length
+                ? `No activities found${activitySearch ? ` for “${activitySearch}”` : " for this base"}.`
+                : "Links the offering to its service. Leave unlinked for things like month-start transfers."
+            }
+          >
+            <option value="">{activitiesLoading ? "Loading activities…" : "Not linked to an activity"}</option>
+            {activityOptions.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name} · {formatDate(a.date)}
+                {!baseId ? ` · ${a.isCrossBase || !a.baseId ? "Cross base" : (a.base?.name ?? "")}` : ""}
+              </option>
+            ))}
+          </UiSelect>
+          <Input id="service" label="Service" isRequired {...register("service", { required: "Service is required" })} error={errors.service?.message} />
+          <Input id="date" type="date" label="Date" isRequired {...register("date", { required: "Date is required" })} error={errors.date?.message} />
+        </FormSection>
+        <FormSection title="Offering">
+          {amountInput}
+          {typeSelect}
+          <Textarea id="notes" label="Notes" wrapperClassName="md:col-span-2" {...register("notes")} rows={2} />
+        </FormSection>
+      </FormBody>
+      {actions}
+    </form>
+  );
+  if (embedded) return body;
+  return (
+    <div className="mx-auto max-w-3xl p-4 md:p-6">
+      <div className="mb-3">
+        <BackLink href="/dashboard/offerings">Offerings</BackLink>
+      </div>
+      <PageHeader title={isEdit ? "Edit offering" : "Record offering"} />
+      <Card>{body}</Card>
+    </div>
+  );
 }

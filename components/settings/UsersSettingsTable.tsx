@@ -9,6 +9,7 @@ import Badge from "@/components/ui/Badge";
 import Pagination from "@/components/ui/Pagination";
 import { Table, TableCell, TableContainer, TableHead, TableHeaderCell, TableRow } from "@/components/ui/Table";
 import { useToast } from "@/components/ui/Toast";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 import Modal from "@/components/ui/Modal";
 import Button from "@/components/ui/Button";
 import ActionMenu from "@/components/ui/ActionMenu";
@@ -34,6 +35,7 @@ export default function UsersSettingsTable() {
   const [actioningId, setActioningId] = useState<string | null>(null);
   // What to show the admin after creating a temp password / reset link, so they can share it.
   const [shareInfo, setShareInfo] = useState<{ title: string; name: string; secret: string; message: string } | null>(null);
+  const [confirm, confirmDialog] = useConfirm();
   const [bulkConfirm, setBulkConfirm] = useState(false);
 
   // `silent` refreshes in place (no spinner) so open modals aren't unmounted.
@@ -65,18 +67,22 @@ export default function UsersSettingsTable() {
         body: JSON.stringify({ active: !!general.deletedAt }),
       });
       if (!res.ok) {
-        const text = await res.text();
-        toast.error(`Failed to update status: ${res.status} ${res.statusText} - ${text}`);
+        toast.error(await errorMessage(res));
         return;
       }
-      toast.success("Status updated successfully");
+      toast.success(general.deletedAt ? `${general.name} can sign in again` : `${general.name} can no longer sign in`);
       fetchGenerals(page);
     } catch (err) {
-      toast.error("Failed to update status");
+      toast.error("Couldn't update the account");
       console.error("Failed to update status", err);
     } finally {
       setActioningId(null);
     }
+  };
+
+  const askToggle = async (general: General) => {
+    if (!general.deletedAt && !(await confirm({ title: `Deactivate ${general.name}?`, description: "They won't be able to sign in. You can reactivate the account later.", confirmLabel: "Deactivate", tone: "danger" }))) return;
+    toggleActive(general);
   };
 
   const loginUrl = typeof window !== "undefined" ? `${window.location.origin}/auth/login` : "/auth/login";
@@ -180,7 +186,7 @@ export default function UsersSettingsTable() {
           label: general.deletedAt ? "Reactivate account" : "Deactivate account",
           icon: general.deletedAt ? ArrowPathIcon : NoSymbolIcon,
           tone: general.deletedAt ? "default" : "warning",
-          onClick: () => toggleActive(general),
+          onClick: () => askToggle(general),
           separated: !general.deletedAt,
         },
       ]}
@@ -207,7 +213,7 @@ export default function UsersSettingsTable() {
     <Card>
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4 pb-4 border-b border-neutral-100">
         <p className="text-sm text-neutral-500 max-w-2xl">
-          No email provider? Use <strong>Temp password</strong> or <strong>Copy reset link</strong> and send it on WhatsApp. People with a temporary password
+          No email provider? Use <strong>Temporary password</strong> or <strong>Copy reset link</strong> and send it on WhatsApp. People with a temporary password
           are asked to choose their own the moment they sign in.
         </p>
         <Button variant="secondary" size="sm" className="shrink-0" onClick={() => setBulkConfirm(true)}>
@@ -311,6 +317,7 @@ export default function UsersSettingsTable() {
           <Button onClick={requireAll}>Yes, ask everyone</Button>
         </div>
       </Modal>
+      {confirmDialog}
     </Card>
   );
 }

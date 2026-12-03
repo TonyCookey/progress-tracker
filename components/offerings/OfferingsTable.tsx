@@ -1,17 +1,19 @@
 "use client";
 
 import { isManager } from "@/lib/roles";
-import { useEffect, useState } from "react";
-import { ArrowPathIcon } from "@heroicons/react/24/outline";
+import { useEffect, useRef, useState } from "react";
+import { TrashIcon } from "@heroicons/react/24/outline";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { formatDate } from "@/lib/formatDate";
 import { formatMoney } from "@/lib/formatMoney";
-import UiSelect from "@/components/ui/Select";
+import { useDebouncedValue } from "@/lib/hooks/useDebouncedValue";
+import ActionMenu from "@/components/ui/ActionMenu";
+import DataTable, { DataColumn } from "@/components/ui/DataTable";
+import LinkButton from "@/components/ui/LinkButton";
+import ListToolbar, { FilterSelect, ResultCount } from "@/components/ui/ListToolbar";
 import Input from "@/components/ui/Input";
 import Button from "@/components/ui/Button";
-import Card from "@/components/ui/Card";
-import { TableContainer, Table, TableHead, TableHeaderCell, TableRow, TableCell } from "@/components/ui/Table";
 import Pagination from "@/components/ui/Pagination";
 import Modal from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
@@ -27,6 +29,10 @@ export default function OfferingsTable() {
   const [total, setTotal] = useState(0);
   const [totalAmount, setTotalAmount] = useState(0);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const request = useRef(0);
   // "" = all bases, "cross-base" = offerings with no base; non-superadmins are scoped server-side.
   const [baseId, setBaseId] = useState("");
   const [type, setType] = useState("");
@@ -50,18 +56,30 @@ export default function OfferingsTable() {
 
   const limit = 10;
   const fetchData = async () => {
-    const params = new URLSearchParams({ page: String(page), limit: String(limit), search, baseId, type, from, to });
-    const res = await fetch(`/api/offerings?${params}`, { cache: "no-store" });
-    const { offerings, total, totalAmount } = await res.json();
-    setOfferings(offerings ?? []);
-    setTotal(total ?? 0);
-    setTotalAmount(totalAmount ?? 0);
+    const params = new URLSearchParams({ page: String(page), limit: String(limit), search: debouncedSearch, baseId, type, from, to });
+    const id = ++request.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/offerings?${params}`, { cache: "no-store" });
+      if (!res.ok) throw new Error(`The server answered ${res.status}.`);
+      const { offerings, total, totalAmount } = await res.json();
+      // A newer filter or page is already on its way.
+      if (id !== request.current) return;
+      setOfferings(offerings ?? []);
+      setTotal(total ?? 0);
+      setTotalAmount(totalAmount ?? 0);
+    } catch (e) {
+      if (id === request.current) setError(e instanceof Error ? e.message : "Network error.");
+    } finally {
+      if (id === request.current) setLoading(false);
+    }
   };
 
   useEffect(() => {
     if (user) fetchData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, page, search, baseId, type, from, to]);
+  }, [user?.id, page, debouncedSearch, baseId, type, from, to]);
 
   const withReset = (setter: (v: string) => void) => (v: string) => {
     setter(v);
@@ -79,7 +97,7 @@ export default function OfferingsTable() {
         return;
       }
       setPendingDelete(null);
-      toast.success("Offering deleted successfully");
+      toast.success("Offering deleted");
       fetchData();
     } catch {
       toast.error("Failed to delete offering");
@@ -88,144 +106,93 @@ export default function OfferingsTable() {
     }
   };
 
-  // S17: linked activity name as a link to its page; "-" when not linked.
-  const activityLink = (off: any) =>
-    off.activity ? (
-      <Link href={`/dashboard/activities/${off.activity.id}`} className="text-accent-600 hover:underline">
-        {off.activity.name}
-      </Link>
-    ) : (
-      <span className="text-neutral-400">-</span>
-    );
+  const typeLabel = (off: any) => offeringTypes.find((t: any) => t.key === off.type)?.label ?? off.type ?? "-";
+  const columns: DataColumn<any>[] = [
+    { key: "service", header: "Service", primary: true, cell: (off) => off.service },
+    { key: "amount", header: "Amount", align: "right", cell: (off) => <span className="font-semibold tabular-nums text-success-700">{formatMoney(Number(off.amount))}</span> },
+    { key: "date", header: "Date", cell: (off) => formatDate(off.date), className: "whitespace-nowrap" },
+    // S17: the linked activity, if any.
+    {
+      key: "activity",
+      header: "Activity",
+      cell: (off) =>
+        off.activity ? (
+          <Link href={`/dashboard/activities/${off.activity.id}`} className="text-accent-700 hover:underline">
+            {off.activity.name}
+          </Link>
+        ) : (
+          <span className="text-neutral-400">Not linked</span>
+        ),
+    },
+    { key: "base", header: "Base", cell: (off) => off.base?.name ?? "Cross base" },
+    { key: "type", header: "Type", cell: typeLabel, hideBelowXl: true },
+  ];
 
-  const totalPages = Math.ceil(total / limit);
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const filtered = !!(search || type || from || to || baseId);
 
   return (
     <div>
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:flex-wrap mb-4">
-        {isSuperAdmin && (
-          <UiSelect id="baseId" label="Base" className="lg:w-44" onChange={(e) => withReset(setBaseId)(e.target.value)} value={baseId}>
-            <option value="">All bases</option>
-            {bases.map((b: any) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-            <option value="cross-base">Cross-base only</option>
-          </UiSelect>
-        )}
-        <UiSelect id="type" label="Type" className="lg:w-40" onChange={(e) => withReset(setType)(e.target.value)} value={type}>
-          <option value="">All types</option>
-          {offeringTypes.map((t) => (
-            <option key={t.key} value={t.key}>
-              {t.label}
-            </option>
-          ))}
-        </UiSelect>
-        <Input type="date" label="From" value={from} onChange={(e) => withReset(setFrom)(e.target.value)} className="lg:w-40" />
-        <Input type="date" label="To" value={to} onChange={(e) => withReset(setTo)(e.target.value)} className="lg:w-40" />
-        <Input
-          type="text"
-          label="Search"
-          placeholder="Service name..."
-          value={search}
-          onChange={(e) => withReset(setSearch)(e.target.value)}
-          className="lg:w-56"
-        />
-        <Button variant="secondary" className="w-full lg:w-auto" onClick={() => fetchData()}>
-          <ArrowPathIcon className="w-5 h-5 mr-2" />
-          Refresh
-        </Button>
-      </div>
-      <div className="flex items-center justify-between mb-3 text-sm">
-        <span className="text-neutral-500">
-          {total} {total === 1 ? "offering" : "offerings"}
-        </span>
-        <span className="text-neutral-700">
-          Total: <span className="font-bold text-success-700">{formatMoney(totalAmount)}</span>
-        </span>
-      </div>
-
-      {/* Table for desktop, cards for mobile */}
-      <div>
-        {/* Desktop Table */}
-        <div className="hidden md:block">
-          <TableContainer>
-            <Table>
-              <TableHead>
-                <tr>
-                  <TableHeaderCell>Service</TableHeaderCell>
-                  <TableHeaderCell>Activity</TableHeaderCell>
-                  <TableHeaderCell>Amount</TableHeaderCell>
-                  <TableHeaderCell>Date</TableHeaderCell>
-                  <TableHeaderCell>Base</TableHeaderCell>
-                  <TableHeaderCell>Type</TableHeaderCell>
-                  {canEditOffering && <TableHeaderCell>Actions</TableHeaderCell>}
-                </tr>
-              </TableHead>
-              <tbody>
-                {offerings.map((off: any) => (
-                  <TableRow key={off.id}>
-                    <TableCell className="font-medium">{off.service}</TableCell>
-                    <TableCell>{activityLink(off)}</TableCell>
-                    <TableCell className="font-bold text-success-700">{formatMoney(Number(off.amount))}</TableCell>
-                    <TableCell>{formatDate(off.date)}</TableCell>
-                    <TableCell>{off.base?.name ?? "-"}</TableCell>
-                    <TableCell>{off.type === "Online" ? "Transfer" : off.type ?? "-"}</TableCell>
-                    {canEditOffering && (
-                      <TableCell className="space-x-2">
-                        <Link href={`/dashboard/offerings/${off.id}/edit`} className="text-accent-600 hover:underline">
-                          Edit
-                        </Link>
-                        <button onClick={() => setPendingDelete({ id: off.id, service: off.service })} className="text-danger-500 hover:underline">
-                          Delete
-                        </button>
-                      </TableCell>
-                    )}
-                  </TableRow>
+      <ListToolbar
+        search={{ value: search, onChange: withReset(setSearch), placeholder: "Search by service…" }}
+        filters={
+          <>
+            {isSuperAdmin && (
+              <FilterSelect aria-label="Base" value={baseId} onChange={(e) => withReset(setBaseId)(e.target.value)}>
+                <option value="">All bases</option>
+                {bases.map((b: any) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
                 ))}
-              </tbody>
-            </Table>
-          </TableContainer>
-        </div>
-        {/* Mobile Cards */}
-        <div className="md:hidden space-y-4">
-          {offerings.map((off: any) => (
-            <Card key={off.id} padded className="flex flex-col gap-2">
-              <div className="mb-2">
-                <span className="block font-medium text-sm break-words leading-snug mb-1">{off.service}</span>
-                <span className="block font-bold text-success-700 text-base mb-1">{formatMoney(Number(off.amount))}</span>
-              </div>
-              <div className="flex flex-wrap gap-4 text-sm mb-2">
-                <div>
-                  <span className="font-semibold">Date:</span> {formatDate(off.date)}
-                </div>
-                <div>
-                  <span className="font-semibold">Base:</span> {off.base?.name ?? "-"}
-                </div>
-                <div>
-                  <span className="font-semibold">Type:</span> {off.type === "Online" ? "Transfer" : off.type ?? "-"}
-                </div>
-                <div>
-                  <span className="font-semibold">Activity:</span> {activityLink(off)}
-                </div>
-              </div>
-              {canEditOffering && (
-                <div className="flex gap-4 text-sm">
-                  <Link href={`/dashboard/offerings/${off.id}/edit`} className="text-accent-600 hover:underline">
+                <option value="cross-base">Cross base</option>
+              </FilterSelect>
+            )}
+            <FilterSelect aria-label="Type" value={type} onChange={(e) => withReset(setType)(e.target.value)}>
+              <option value="">All types</option>
+              {offeringTypes.map((t) => (
+                <option key={t.key} value={t.key}>
+                  {t.label}
+                </option>
+              ))}
+            </FilterSelect>
+            <Input type="date" aria-label="From date" title="From" value={from} max={to || undefined} onChange={(e) => withReset(setFrom)(e.target.value)} pill wrapperClassName="!w-auto" />
+            <span className="text-sm text-neutral-500">to</span>
+            <Input type="date" aria-label="To date" title="To" value={to} min={from || undefined} onChange={(e) => withReset(setTo)(e.target.value)} pill wrapperClassName="!w-auto" />
+          </>
+        }
+        count={
+          <>
+            <ResultCount loading={loading} count={total} noun="offering" />
+            <span className="ml-3">
+              Total <span className="font-semibold tabular-nums text-success-700">{formatMoney(totalAmount)}</span>
+            </span>
+          </>
+        }
+      />
+      <DataTable
+        label="Offerings"
+        rows={offerings as any[]}
+        columns={columns}
+        getRowId={(off) => off.id}
+        rowActions={
+          canEditOffering
+            ? (off) => (
+                <div className="flex items-center justify-end gap-2">
+                  <LinkButton href={`/dashboard/offerings/${off.id}/edit`} variant="secondary" size="sm">
                     Edit
-                  </Link>
-                  <button onClick={() => setPendingDelete({ id: off.id, service: off.service })} className="text-danger-500 hover:underline">
-                    Delete
-                  </button>
+                  </LinkButton>
+                  <ActionMenu label={`Actions for ${off.service}`} items={[{ label: "Delete", icon: TrashIcon, tone: "danger", hidden: !isSuperAdmin, onClick: () => setPendingDelete({ id: off.id, service: off.service }) }]} />
                 </div>
-              )}
-            </Card>
-          ))}
-        </div>
-      </div>
-
-      <Pagination page={page} totalPages={totalPages} onChange={setPage} />
+              )
+            : undefined
+        }
+        loading={loading}
+        error={error}
+        onRetry={fetchData}
+        empty={filtered ? { title: "No offerings found", description: "Try a different search, date or filter." } : { title: "No offerings yet" }}
+      />
+      {totalPages > 1 && <Pagination page={page} totalPages={totalPages} onChange={setPage} />}
 
       <Modal isOpen={!!pendingDelete} onClose={() => setPendingDelete(null)} title="Delete this offering?" size="sm">
         <p className="text-sm text-neutral-600">

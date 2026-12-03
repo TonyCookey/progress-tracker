@@ -15,7 +15,7 @@ export const markTeacherParticipationSchema = z.object({
 });
 
 export const createActivitySchema = z.object({
-  name: z.string().min(1, "Name is required"),
+  name: z.string().trim().min(1, "Name is required"),
   description: z.string().optional().nullable(),
   type: z.string().min(1, "Type is required"),
   date: z.coerce.date(),

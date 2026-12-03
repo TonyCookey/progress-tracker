@@ -14,7 +14,10 @@ import StatTile from "@/components/charts/StatTile";
 import Card from "@/components/ui/Card";
 import Badge from "@/components/ui/Badge";
 import Avatar from "@/components/ui/Avatar";
-import Button from "@/components/ui/Button";
+import ActionMenu from "@/components/ui/ActionMenu";
+import BackLink from "@/components/ui/BackLink";
+import LoadFailed from "@/components/ui/LoadFailed";
+import { TrashIcon } from "@heroicons/react/24/outline";
 import { useToast } from "@/components/ui/Toast";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 
@@ -41,13 +44,11 @@ export default function SquadDetailsPage() {
   const toast = useToast();
   const [confirm, confirmDialog] = useConfirm();
   const [squad, setSquad] = useState(null as Squad | null);
+  const [failed, setFailed] = useState<"missing" | "error" | null>(null);
 
   async function fetchSquad() {
     const res = await fetch(`/api/groups/${id}`, { cache: "no-store" });
-    if (!res.ok) {
-      console.error("Failed to fetch squad data");
-      return;
-    }
+    if (!res.ok) return setFailed(res.status === 404 ? "missing" : "error");
     const data = await res.json();
     if (!data) {
       console.error("No data found");
@@ -68,7 +69,7 @@ export default function SquadDetailsPage() {
 
   const handleDelete = async () => {
     if (!squad) return;
-    const ok = await confirm({ title: "Delete this squad?", description: "It will be archived and kept in past reports. A squad that still has active teens can't be deleted - move them first.", confirmLabel: "Delete", tone: "danger" });
+    const ok = await confirm({ title: "Delete this squad?", description: "It will be archived and kept in past reports. A squad that still has active lieutenants can't be deleted - move them first.", confirmLabel: "Delete", tone: "danger" });
     if (!ok) return;
 
     const res = await fetch(`/api/groups/${squad.id}`, { method: "DELETE" });
@@ -81,36 +82,53 @@ export default function SquadDetailsPage() {
     setTimeout(() => router.push("/dashboard/squads"), 800);
   };
 
+  if (!squad && failed)
+    return (
+      <LoadFailed
+        message={failed === "missing" ? "This squad doesn't exist or isn't one of yours." : "Couldn't load this squad."}
+        backHref="/dashboard/squads"
+        backLabel="Squads"
+        onRetry={failed === "error" ? fetchSquad : undefined}
+      />
+    );
   if (!squad) return <LoadingSpinner />;
 
   return (
-    <div className="max-w-5xl mx-auto p-4 md:p-8">
-      {/* Squad Info Card */}
-      <Card className="mb-8">
-        <h1 className="text-2xl font-extrabold mb-2 text-neutral-900">{squad.name}</h1>
-        <p className="text-neutral-600 mb-4">{squad.description}</p>
-        <p className="mb-4">
-          <Badge tone="accent">{squad.base?.name ?? "N/A"}</Badge>
-        </p>
-        <div className="mb-4">
-          <h2 className="text-lg font-semibold mb-3">General Leading</h2>
-          <Link href={`/dashboard/generals/${squad.leader?.id}`} className="block hover:bg-neutral-50 rounded-lg">
-            <div className="flex items-center gap-3">
-              <Avatar name={squad.leader?.name ?? "?"} size="lg" />
-              <div>
-                <p className="font-semibold text-neutral-900">{squad.leader?.name ?? "No leader assigned"}</p>
-              </div>
+    <div className="max-w-5xl mx-auto p-4 md:p-6">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <BackLink href="/dashboard/squads">Squads</BackLink>
+        <div className="flex items-center gap-2">
+          {isManager(role) && <EditGroupModal group={{ ...squad, type: "SQUAD" }} onSuccess={fetchSquad} />}
+          {role === "SUPERADMIN" && <ActionMenu items={[{ label: "Delete squad", icon: TrashIcon, tone: "danger", onClick: handleDelete }]} />}
+        </div>
+      </div>
+
+      <Card className="mb-6">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-2xl font-extrabold text-neutral-900">{squad.name}</h1>
+          <Badge tone="accent">{squad.base?.name ?? "No base"}</Badge>
+        </div>
+        {squad.description && <p className="mt-1 text-sm text-neutral-600">{squad.description}</p>}
+        <dl className="mt-5 grid gap-4 sm:grid-cols-2">
+          <div>
+            <dt className="text-xs text-neutral-500">General in charge</dt>
+            <dd className="mt-1 text-sm font-medium text-neutral-900">
+              {squad.leader ? (
+                <Link href={`/dashboard/generals/${squad.leader.id}`} className="inline-flex items-center gap-2 hover:underline">
+                  <Avatar name={squad.leader.name} size="sm" /> {squad.leader.name}
+                </Link>
+              ) : (
+                "Nobody yet"
+              )}
+            </dd>
+          </div>
+          {!!squad.support?.length && (
+            <div>
+              <dt className="text-xs text-neutral-500">Supporting generals</dt>
+              <dd className="mt-1 text-sm text-neutral-900">{squad.support.map((s) => s.user.name).join(", ")}</dd>
             </div>
-          </Link>
-        </div>
-        <div className="flex gap-4 justify-end">
-          {isManager(role) && <EditGroupModal group={squad} label="Squad" onSuccess={fetchSquad} />}
-          {role === "SUPERADMIN" && (
-            <Button variant="danger" onClick={handleDelete}>
-              Delete
-            </Button>
           )}
-        </div>
+        </dl>
       </Card>
 
       {/* Attendance Trend */}
@@ -147,7 +165,7 @@ export default function SquadDetailsPage() {
         {/* Teens List Card */}
         <Card className="flex-1 mb-8 md:mb-0">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold">Teens in this Squad</h2>
+            <h2 className="text-lg font-semibold">Lieutenants</h2>
             <Badge tone="accent">
               {squad.members?.length ?? 0} Teen{squad.members?.length === 1 ? "" : "s"}
             </Badge>
@@ -169,14 +187,14 @@ export default function SquadDetailsPage() {
               ))}
             </ul>
           ) : (
-            <p className="text-neutral-500">No teens assigned to this squad.</p>
+            <p className="text-neutral-500">Nobody has been added yet.</p>
           )}
         </Card>
 
         {/* Activities Card */}
         <Card className="flex-1">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold">Squad Activities</h2>
+            <h2 className="text-lg font-semibold">Activities</h2>
             <Badge tone="accent">
               {squad.activities?.length ?? 0} Activit{squad.activities?.length === 1 ? "y" : "ies"}
             </Badge>
@@ -198,7 +216,7 @@ export default function SquadDetailsPage() {
               ))}
             </ul>
           ) : (
-            <p className="text-neutral-500">No activities for this squad.</p>
+            <p className="text-neutral-500">No activities yet.</p>
           )}
         </Card>
       </div>

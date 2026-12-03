@@ -26,7 +26,7 @@ export default function CreateImageField({ onFileChange }: Props) {
   function validate(file: File) {
     const isImage = file.type.startsWith("image/") || /\.(heic|heif)$/i.test(file.name);
     if (!isImage) {
-      return "Only images allowed";
+      return "Choose an image file";
     }
 
     if (file.size > MAX_RAW_SIZE) {
@@ -81,13 +81,15 @@ export default function CreateImageField({ onFileChange }: Props) {
 
   return (
     <div className="flex flex-col items-center gap-2">
-      <div
+      <button
+        type="button"
+        aria-label={preview ? "Change photo" : "Add photo"}
         onClick={() => inputRef.current?.click()}
         onDragOver={(e) => e.preventDefault()}
         onDrop={onDrop}
         className="w-28 h-28 rounded-full border-2 border-dashed border-neutral-300
                    hover:border-accent-500 cursor-pointer flex items-center justify-center
-                   overflow-hidden bg-neutral-50 transition"
+                   overflow-hidden bg-neutral-50 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-400"
       >
         {processing ? (
           <span className="text-xs text-neutral-500 text-center px-2">Processing…</span>
@@ -96,12 +98,12 @@ export default function CreateImageField({ onFileChange }: Props) {
         ) : (
           <span className="text-xs text-neutral-500 text-center px-2">Add photo</span>
         )}
-      </div>
+      </button>
 
       <input ref={inputRef} type="file" accept="image/*" hidden onChange={onChange} />
 
       {error && <p className="text-xs text-danger-500">{error}</p>}
-      <p className="text-xs text-neutral-400">Optional • Any photo — we&apos;ll shrink it</p>
+      <p className="text-xs text-neutral-400">Optional. Large photos are made smaller.</p>
     </div>
   );
 }

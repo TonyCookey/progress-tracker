@@ -1,3 +1,4 @@
+import { PlusIcon } from "@heroicons/react/24/outline";
 import { MANAGER_ROLES } from "@/lib/roles";
 import RequireRole from "@/components/auth/RequireRole";
 import OfferingsTable from "@/components/offerings/OfferingsTable";
@@ -12,7 +13,7 @@ export default function OfferingsPage() {
         <PageHeader
           title="Offerings"
           description="Giving trends and every offering recorded in the app."
-          actions={<LinkButton href="/dashboard/offerings/create">Record Offering</LinkButton>}
+          actions={<LinkButton href="/dashboard/offerings/create" leftIcon={<PlusIcon className="h-4 w-4" />}>Record offering</LinkButton>}
         />
         <OfferingsAnalytics />
         <section className="mt-10">

@@ -14,9 +14,10 @@ export default function EditGeneralModal({ general, onSuccess }: { general: any;
         Edit
       </Button>
 
-      <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title="Edit General" size="lg">
+      <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title={`Edit ${general.name}`} size="lg">
         <EditGeneralForm
           general={general}
+          onCancel={() => setIsOpen(false)}
           onSuccess={() => {
             setIsOpen(false);
             onSuccess();

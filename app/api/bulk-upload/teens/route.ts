@@ -47,12 +47,12 @@ export async function POST(req: Request) {
     let invalidCount = 0;
 
     for (const row of rows) {
-      if (!row.name || !row.gender) {
+      if (!row.name?.trim() || !row.gender?.trim()) {
         invalidCount++;
         continue;
       }
 
-      const name = row.name.trim();
+      const name = row.name.trim().replace(/\s+/g, " ");
       const key = name.toLowerCase();
       if (existingNames.has(key)) {
         skippedRows.push(name);

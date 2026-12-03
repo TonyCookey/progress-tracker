@@ -657,6 +657,12 @@ same `lib/` functions, so there's one source of truth for each query.
 - `POST /api/households/[id]/members` adds in bulk (managers only; `move: true` confirms moving). `AddMembersModal` is shared by platoons, squads and households.
 - Teen form options are limited to the chosen base via `forBase()`; platoon is optional there.
 
+### Dec 3 2026 — UI pass
+- One form per record for create + edit: `GroupForm`, `NewConvertForm`, `FirstTimerForm`, `ActivityForm`, `HouseholdForm`, `RecordOfferingForm`. Forms use `FormSection`/`FormActions`, `readApiError` + `applyFieldErrors`; lists use `ListToolbar` + `DataTable`.
+- Shared: `lib/hooks/useBases.ts` (bases the user may use; memoised because `useSyncSelectValue` re-applies on identity change), `lib/hooks/usePagedList.ts`, `components/ui/{MultiSelect,BackLink,LoadFailed}.tsx`.
+- Detail pages: BackLink + Edit + ActionMenu in the header; `LoadFailed` instead of an endless spinner.
+- Registers sort with `sortName` (`lib/names.ts`); names are trimmed on save.
+
 ### Dec 3 2026 — Monthly report redesign
 - `lib/reports/generatePptx.ts` = current layout (cover, Executive Summary, Sunday Service, Financial Summary, Victories/Challenges/Plans + Update). `legacyPptx.ts` only rebuilds reports whose `dataJson` snapshot has no `version: 2`. New archives use a `-v2` R2 key.
 - Always write files with `writePptx()` (strips the duplicate `<a:pPr>` pptxgenjs emits). Charts are drawn as shapes because phone/Mac previews don't show chart objects.

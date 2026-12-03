@@ -12,9 +12,12 @@ import EditGeneralModal from "@/components/generals/EditGeneralModal";
 import LineTrendChart from "@/components/charts/LineTrendChart";
 import StatTile from "@/components/charts/StatTile";
 import LinkButton from "@/components/ui/LinkButton";
+import LoadFailed from "@/components/ui/LoadFailed";
 import Card from "@/components/ui/Card";
 import Badge from "@/components/ui/Badge";
-import Button from "@/components/ui/Button";
+import ActionMenu from "@/components/ui/ActionMenu";
+import BackLink from "@/components/ui/BackLink";
+import { TrashIcon } from "@heroicons/react/24/outline";
 import Avatar from "@/components/ui/Avatar";
 import PersonAvatar from "@/components/ui/PersonAvatar";
 import { useToast } from "@/components/ui/Toast";
@@ -49,14 +52,12 @@ export default function GeneralDetailsPage() {
   const { data: session } = useSession();
   const toast = useToast();
   const [general, setGeneral] = useState(null as General | null);
+  const [failed, setFailed] = useState<"missing" | "error" | null>(null);
   const [confirm, confirmDialog] = useConfirm();
 
   async function fetchGeneral() {
     const res = await fetch(`/api/generals/${id}`, { cache: "no-store" });
-    if (!res.ok) {
-      console.error("Failed to fetch general data");
-      return;
-    }
+    if (!res.ok) return setFailed(res.status === 404 ? "missing" : "error");
     const data = await res.json();
 
     if (!data) {
@@ -72,9 +73,9 @@ export default function GeneralDetailsPage() {
 
   const handleDelete = async (generalId: string) => {
     const ok = await confirm({
-      title: "Delete this general?",
+      title: "Deactivate this account?",
       description: `${general?.name ?? "This account"} will be deactivated and can no longer sign in. Their history stays in reports.`,
-      confirmLabel: "Delete",
+      confirmLabel: "Deactivate",
       tone: "danger",
     });
     if (!ok) return;
@@ -86,17 +87,42 @@ export default function GeneralDetailsPage() {
     if (!res.ok) {
       const data = await res.json().catch(() => null);
       console.error("Failed to delete general", data);
-      toast.error(data?.message ?? "Failed to delete general");
+      toast.error(data?.message ?? "Couldn't deactivate the account");
       return;
     }
-    toast.success("General deleted successfully");
+    toast.success("Account deactivated");
     setTimeout(() => (window.location.href = "/dashboard/generals"), 800);
   };
 
+  if (!general && failed)
+    return (
+      <LoadFailed
+        message={failed === "missing" ? "This general doesn't exist or isn't one of yours." : "Couldn't load this general."}
+        backHref="/dashboard/generals"
+        backLabel="Generals"
+        onRetry={failed === "error" ? fetchGeneral : undefined}
+      />
+    );
   if (!general) return <LoadingSpinner />;
 
   return (
     <div className="max-w-5xl mx-auto p-4 md:p-6">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <BackLink href="/dashboard/generals">Generals</BackLink>
+        <div className="flex items-center gap-2">
+          {session?.user?.id === general.id && (
+            <LinkButton href="/dashboard/profile" variant="secondary" size="sm">
+              Edit my profile
+            </LinkButton>
+          )}
+          {session?.user?.role === "SUPERADMIN" && (
+            <>
+              <EditGeneralModal general={general} onSuccess={fetchGeneral} />
+              {session.user.id !== general.id && <ActionMenu items={[{ label: "Deactivate account", icon: TrashIcon, tone: "danger", onClick: () => handleDelete(general.id) }]} />}
+            </>
+          )}
+        </div>
+      </div>
       <div className="flex flex-col md:flex-row gap-6 mb-8">
         {/* Profile Card */}
         <Card className="flex-1 flex items-center gap-6">
@@ -111,7 +137,7 @@ export default function GeneralDetailsPage() {
               {roleLabel(general.role)}
             </Badge>
             <p className="text-neutral-600 mb-1">
-              <strong className="text-neutral-800">Gender:</strong> {general.gender}
+              <strong className="text-neutral-800">Gender:</strong> {general.gender || "Not set"}
             </p>
             <p className="text-neutral-600 mb-1">
               <strong className="text-neutral-800">Date of Birth:</strong> {formatDate(general.dateOfBirth)}
@@ -219,22 +245,6 @@ export default function GeneralDetailsPage() {
           <p className="text-neutral-500">No teaching activity recorded yet.</p>
         )}
       </Card>
-
-      <div className="flex gap-4 justify-end">
-        {session?.user?.id === general.id && (
-          <LinkButton href="/dashboard/profile" variant="secondary">
-            Edit my profile
-          </LinkButton>
-        )}
-        {session?.user?.role === "SUPERADMIN" && (
-          <>
-            <EditGeneralModal general={general} onSuccess={fetchGeneral} />
-            <Button variant="danger" onClick={() => handleDelete(general.id)}>
-              Delete
-            </Button>
-          </>
-        )}
-      </div>
 
       {confirmDialog}
     </div>

@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import EditHouseholdModal from "@/components/households/EditHouseholdModal";
+import LoadFailed from "@/components/ui/LoadFailed";
 import Card from "@/components/ui/Card";
 import Badge from "@/components/ui/Badge";
 import Avatar from "@/components/ui/Avatar";
@@ -35,13 +36,11 @@ export default function HouseholdDetailsPage() {
   const toast = useToast();
   const [confirm, confirmDialog] = useConfirm();
   const [household, setHousehold] = useState(null as Household | null);
+  const [failed, setFailed] = useState<"missing" | "error" | null>(null);
 
   async function fetchHousehold() {
     const res = await fetch(`/api/households/${id}`, { cache: "no-store" });
-    if (!res.ok) {
-      console.error("Failed to fetch household data");
-      return;
-    }
+    if (!res.ok) return setFailed(res.status === 404 ? "missing" : "error");
     const data = await res.json();
     if (!data) {
       console.error("No data found");
@@ -70,6 +69,15 @@ export default function HouseholdDetailsPage() {
     setTimeout(() => router.push("/dashboard/households"), 800);
   };
 
+  if (!household && failed)
+    return (
+      <LoadFailed
+        message={failed === "missing" ? "This household doesn't exist or isn't one of yours." : "Couldn't load this household."}
+        backHref="/dashboard/households"
+        backLabel="Households"
+        onRetry={failed === "error" ? fetchHousehold : undefined}
+      />
+    );
   if (!household) return <LoadingSpinner />;
 
   // A base-less household is shared, so only a Super Admin edits it.

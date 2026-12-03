@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { MagnifyingGlassIcon } from "@heroicons/react/24/outline";
 import clsx from "clsx";
+import { SearchInput } from "@/components/ui/ListToolbar";
 import Modal from "@/components/ui/Modal";
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
@@ -98,15 +98,7 @@ export default function GraduateTeensModal({
         {!preselected && (
           <div className="space-y-3">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <div className="relative flex-1">
-                <MagnifyingGlassIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
-                <input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search teens"
-                  className="w-full rounded-lg border border-neutral-300 py-2 pl-9 pr-3 text-sm min-h-11 md:min-h-0 focus:outline-none focus:ring-2 focus:ring-accent-400"
-                />
-              </div>
+              <SearchInput value={search} onChange={setSearch} placeholder="Search by name…" className="flex-1" />
               <div className="flex items-center gap-2 text-sm text-neutral-600">
                 <span className="whitespace-nowrap">Aged</span>
                 <input

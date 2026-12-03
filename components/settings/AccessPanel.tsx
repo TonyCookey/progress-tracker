@@ -38,11 +38,13 @@ export default function AccessPanel() {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
-        toast.error(`Failed to save: ${data?.error ?? `${res.status} ${res.statusText}`}`);
+        toast.error(data?.error ?? "Couldn't save the setting");
         return;
       }
       setCrossBaseReads(next);
-      toast.success(next ? "Leaders can now view other bases' records" : "Leaders now see only their own base");
+      toast.success(next ? "Generals can now view other bases' directories" : "Generals now see only their own base");
+    } catch {
+      toast.error("Couldn't reach the server. Try again.");
     } finally {
       setSaving(false);
     }
@@ -55,11 +57,11 @@ export default function AccessPanel() {
       <div className="flex items-start justify-between gap-4">
         <div>
           <p id="cross-base-reads-label" className="text-sm font-semibold text-neutral-900">
-            Leaders can view other bases&apos; records (read-only)
+            Generals can view other bases&apos; directories (read-only)
           </p>
           <p className="text-sm text-neutral-500 mt-1">
-            When on, every leader can see all bases&apos; teen contact and guardian details, households, leader emails and
-            birthdays. They still can only add or edit records for their own base. Superadmins always see everything.
+            When on, Generals, Colonels and Volunteers also see other bases&apos; people lists and birthdays. They still see only their own
+            platoons&apos; and squads&apos; lieutenants, groups and activities. Base Admins always stay in their own base.
           </p>
         </div>
         <button

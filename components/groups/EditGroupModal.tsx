@@ -1,28 +1,23 @@
 "use client";
 
 import { useState } from "react";
-import EditGroupForm from "./EditGroupForm";
+import GroupForm, { GroupRecord } from "./GroupForm";
 import Modal from "@/components/ui/Modal";
 import Button from "@/components/ui/Button";
 
-export default function EditGroupModal({
-  group,
-  label,
-  onSuccess,
-}: {
-  group: any;
-  label: string;
-  onSuccess: () => void;
-}) {
+export default function EditGroupModal({ group, onSuccess }: { group: GroupRecord; onSuccess: () => void }) {
   const [isOpen, setIsOpen] = useState(false);
 
   return (
     <>
-      <Button onClick={() => setIsOpen(true)}>Edit</Button>
-
-      <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title={`Edit ${label}`} size="lg">
-        <EditGroupForm
+      <Button variant="secondary" size="sm" onClick={() => setIsOpen(true)}>
+        Edit
+      </Button>
+      <Modal isOpen={isOpen} onClose={() => setIsOpen(false)} title={`Edit ${group.type === "PLATOON" ? "platoon" : "squad"}`} size="lg">
+        <GroupForm
           group={group}
+          type={group.type}
+          onCancel={() => setIsOpen(false)}
           onSuccess={() => {
             setIsOpen(false);
             onSuccess();

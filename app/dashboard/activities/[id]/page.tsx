@@ -6,6 +6,13 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Card from "@/components/ui/Card";
+import ActionMenu from "@/components/ui/ActionMenu";
+import BackLink from "@/components/ui/BackLink";
+import Badge from "@/components/ui/Badge";
+import LinkButton from "@/components/ui/LinkButton";
+import LoadFailed from "@/components/ui/LoadFailed";
+import LoadingSpinner from "@/components/common/LoadingSpinner";
+import { TrashIcon } from "@heroicons/react/24/outline";
 import Button from "@/components/ui/Button";
 import Modal from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
@@ -14,6 +21,8 @@ import RecordOfferingForm from "@/components/offerings/RecordOfferingForm";
 import { formatMoney } from "@/lib/formatMoney";
 
 type ActivityOffering = { id: string; amount: string | number; type: string | null; service: string; notes: string | null };
+
+const NOT_FOUND = "This activity doesn't exist or isn't one of yours.";
 
 export default function ActivityDetailsPage({ params }: { params: { id: string } }) {
   const toast = useToast();
@@ -31,13 +40,13 @@ export default function ActivityDetailsPage({ params }: { params: { id: string }
     fetch(`/api/activities/${params.id}`)
       .then(async (res) => {
         if (!res.ok) {
-          setLoadError(res.status === 404 ? "Activity not found." : "Failed to load activity.");
+          setLoadError(res.status === 404 ? NOT_FOUND : "Couldn't load this activity.");
           return;
         }
         setLoadError(null);
         setActivity(await res.json());
       })
-      .catch(() => setLoadError("Failed to load activity."));
+      .catch(() => setLoadError("Couldn't load this activity."));
   }, [params.id]);
 
   useEffect(() => {
@@ -70,65 +79,66 @@ export default function ActivityDetailsPage({ params }: { params: { id: string }
   const offerings: ActivityOffering[] = activity?.offerings ?? [];
   const typeLabel = (t: string | null) => (t === "Online" ? "Transfer" : t ?? "Unspecified");
 
-  if (loadError) {
-    return (
-      <div className="max-w-5xl mx-auto py-4 md:py-10 px-4 space-y-4">
-        <p className="text-danger-500">{loadError}</p>
-        <Button variant="secondary" onClick={() => router.push("/dashboard/activities")}>
-          Back to Activities
-        </Button>
-      </div>
-    );
-  }
+  if (loadError) return <LoadFailed message={loadError} backHref="/dashboard/activities" backLabel="Activities" onRetry={loadError === NOT_FOUND ? undefined : loadActivity} />;
+  if (!activity) return <LoadingSpinner />;
 
   return (
-    <div className="max-w-5xl mx-auto py-4 md:py-10 px-4">
+    <div className="max-w-5xl mx-auto p-4 md:p-6">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <BackLink href="/dashboard/activities">Activities</BackLink>
+        <div className="flex items-center gap-2">
+          {can.edit && (
+            <LinkButton size="sm" variant="secondary" href={`/dashboard/activities/${params.id}/edit`}>
+              Edit
+            </LinkButton>
+          )}
+          {can.remove && <ActionMenu items={[{ label: "Delete activity", icon: TrashIcon, tone: "danger", onClick: () => setConfirmDelete(true) }]} />}
+        </div>
+      </div>
       <div className="flex flex-col md:flex-row gap-4 md:gap-8 mb-6 md:mb-8">
         <Card className="space-y-4 flex-1 min-w-0">
-          <div className="flex items-start justify-between gap-4">
-            <h2 className="text-xl md:text-2xl font-bold mb-2 text-accent-700 break-words min-w-0">{activity?.name}</h2>
-            <div className="flex gap-2 shrink-0">
-              {can.edit && (
-                <Button size="sm" variant="secondary" onClick={() => router.push(`/dashboard/activities/${params.id}/edit`)}>
-                  Edit
-                </Button>
-              )}
-              {can.remove && (
-                <Button size="sm" variant="danger" onClick={() => setConfirmDelete(true)}>
-                  Delete
-                </Button>
-              )}
+          <div>
+            <h1 className="break-words text-2xl font-extrabold text-neutral-900">{activity.name}</h1>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Badge tone="accent">{activity.type}</Badge>
+              <Badge tone="neutral">{activity.isCrossBase ? "Cross base" : (activity.base?.name ?? "No base")}</Badge>
             </div>
           </div>
-          <p>{activity?.description}</p>
-          <p>Date: {formatDate(activity?.date)}</p>
-          <p>Base: {activity?.isCrossBase ? "Cross base" : activity?.base?.name || "N/A"}</p>
-          <p>
-            For:{" "}
-            {activity?.groups?.length
-              ? activity.groups.map((g: { name: string; type: string }) => `${g.name} (${g.type === "PLATOON" ? "platoon" : "squad"})`).join(", ")
-              : "Everyone in the base"}
-          </p>
+          {activity.description && <p className="text-sm text-neutral-600">{activity.description}</p>}
+          <dl className="grid gap-4 text-sm sm:grid-cols-2">
+            <div>
+              <dt className="text-xs text-neutral-500">Date</dt>
+              <dd className="font-medium text-neutral-900">{formatDate(activity.date)}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-neutral-500">For</dt>
+              <dd className="font-medium text-neutral-900">
+                {activity.groups?.length
+                  ? activity.groups.map((g: { name: string; type: string }) => `${g.name} (${g.type === "PLATOON" ? "platoon" : "squad"})`).join(", ")
+                  : "Everyone in the base"}
+              </dd>
+            </div>
+          </dl>
         </Card>
         <Card className="flex-1 h-fit">
-          <h3 className="text-lg font-semibold mb-4">Activity Stats</h3>
+          <h3 className="text-lg font-semibold mb-4">Attendance so far</h3>
           {!summary.loaded ? (
             <p className="text-sm text-neutral-400">Loading…</p>
           ) : (
             <div className="space-y-2 text-base">
               <div>
-                <span className="text-neutral-500">Teens on the register:</span>
+                <span className="text-neutral-500">Lieutenants on the register:</span>
                 <span className="ml-2 font-bold text-accent-700 tabular-nums">{summary.total}</span>
               </div>
               {summary.recorded ? (
                 <>
                   <div>
                     <span className="text-neutral-500">Present:</span>
-                    <span className="ml-2 font-bold text-green-600 tabular-nums">{summary.present}</span>
+                    <span className="ml-2 font-bold text-success-700 tabular-nums">{summary.present}</span>
                   </div>
                   <div>
                     <span className="text-neutral-500">Absent:</span>
-                    <span className="ml-2 font-bold text-red-600 tabular-nums">{summary.total - summary.present}</span>
+                    <span className="ml-2 font-bold text-danger-700 tabular-nums">{summary.total - summary.present}</span>
                   </div>
                 </>
               ) : (

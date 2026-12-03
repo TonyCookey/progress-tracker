@@ -13,6 +13,7 @@ import LineTrendChart from "@/components/charts/LineTrendChart";
 import StatTile from "@/components/charts/StatTile";
 import { formatDateUTC } from "@/lib/formatDate";
 import { getNextBirthday } from "@/lib/getNextBirthday";
+import LoadFailed from "@/components/ui/LoadFailed";
 import Card from "@/components/ui/Card";
 import Badge from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
@@ -90,6 +91,7 @@ export default function TeenDetailsPage() {
   const { id } = useParams();
   const toast = useToast();
   const [teen, setTeen] = useState(null as Teen | null);
+  const [failed, setFailed] = useState<"missing" | "error" | null>(null);
   const { data: session } = useSession();
   const role = session?.user?.role;
   const canGraduate = isManager(role);
@@ -110,10 +112,7 @@ export default function TeenDetailsPage() {
 
   async function fetchTeen() {
     const res = await fetch(`/api/lieutenants/${id}`, { cache: "no-store" });
-    if (!res.ok) {
-      console.error("Failed to fetch teen data");
-      return;
-    }
+    if (!res.ok) return setFailed(res.status === 404 ? "missing" : "error");
     const data = await res.json();
     if (!data) {
       console.error("No data found");
@@ -153,6 +152,15 @@ export default function TeenDetailsPage() {
     setTimeout(() => (window.location.href = "/dashboard/lieutenants"), 800);
   };
 
+  if (!teen && failed)
+    return (
+      <LoadFailed
+        message={failed === "missing" ? "This lieutenant doesn't exist or isn't one of yours." : "Couldn't load this lieutenant."}
+        backHref="/dashboard/lieutenants"
+        backLabel="Lieutenants"
+        onRetry={failed === "error" ? fetchTeen : undefined}
+      />
+    );
   if (!teen) return <LoadingSpinner />;
 
   const color = getColorClasses(teen.gender);

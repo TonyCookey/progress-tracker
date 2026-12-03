@@ -12,7 +12,7 @@ const pastoralFields = {
 };
 
 export const createTeenSchema = z.object({
-  name: z.string().min(1, "Name is required"),
+  name: z.string().trim().min(1, "Name is required"),
   gender: z.string().min(1, "Gender is required"),
   dateOfBirth: z.coerce.date(),
   baseId: z.string().min(1, "Base is required"),
@@ -24,7 +24,7 @@ export const createTeenSchema = z.object({
 });
 
 export const updateTeenSchema = z.object({
-  name: z.string().min(1, "Name is required"),
+  name: z.string().trim().min(1, "Name is required"),
   gender: z.string().min(1, "Gender is required"),
   rank: z.enum(["LIEUTENANT", "CAPTAIN"]),
   dateOfBirth: z.coerce.date(),

@@ -1,14 +1,13 @@
 "use client";
 
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import LoadingSpinner from "@/components/common/LoadingSpinner";
-import EditActivityForm from "@/components/activities/EditActivityForm";
-import Button from "@/components/ui/Button";
+import ActivityForm from "@/components/activities/ActivityForm";
+import LoadFailed from "@/components/ui/LoadFailed";
 
 export default function EditActivityPage() {
   const { id } = useParams();
-  const router = useRouter();
   const [activity, setActivity] = useState(null as any);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,22 +23,7 @@ export default function EditActivityPage() {
     fetchActivity();
   }, [id]);
 
-  if (error) {
-    return (
-      <div className="px-4 md:px-5 py-4 md:py-0 space-y-4">
-        <p className="text-danger-500">{error}</p>
-        <Button variant="secondary" onClick={() => router.push("/dashboard/activities")}>
-          Back to Activities
-        </Button>
-      </div>
-    );
-  }
-
+  if (error) return <LoadFailed message={error} backHref="/dashboard/activities" backLabel="Activities" />;
   if (!activity) return <LoadingSpinner />;
-
-  return (
-    <div className="px-4 md:px-5 py-4 md:py-0 space-y-5">
-      <EditActivityForm activity={activity} />
-    </div>
-  );
+  return <ActivityForm activity={activity} />;
 }

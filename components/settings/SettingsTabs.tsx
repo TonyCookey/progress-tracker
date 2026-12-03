@@ -13,7 +13,7 @@ const tabs: { label: string; value: TabValue; panel: ReactNode }[] = [
   { label: "Bases", value: "bases", panel: <BasesPanel /> },
   { label: "Users", value: "users", panel: <UsersSettingsTable /> },
   { label: "Access", value: "access", panel: <AccessPanel /> },
-  { label: "Reference Data", value: "refdata", panel: <RefDataPanel /> },
+  { label: "Activity & offering types", value: "refdata", panel: <RefDataPanel /> },
 ];
 
 export default function SettingsTabs() {

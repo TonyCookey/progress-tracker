@@ -4,8 +4,9 @@ import { isManager } from "@/lib/roles";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
-import { AcademicCapIcon, ArrowUturnLeftIcon, MagnifyingGlassIcon } from "@heroicons/react/24/outline";
+import { AcademicCapIcon, ArrowUturnLeftIcon } from "@heroicons/react/24/outline";
 import clsx from "clsx";
+import { FilterSelect, SearchInput } from "@/components/ui/ListToolbar";
 import Card from "@/components/ui/Card";
 import Button from "@/components/ui/Button";
 import Modal from "@/components/ui/Modal";
@@ -168,10 +169,9 @@ export default function GraduandsView() {
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
             {isSuperAdmin && (
-              <select
+              <FilterSelect
                 value={baseId}
                 onChange={(e) => (setBaseId(e.target.value), setPage(1))}
-                className="rounded-pill border border-neutral-300 bg-white px-3 py-2 text-sm min-h-11 md:min-h-0"
                 aria-label="Base"
               >
                 <option value="">All bases</option>
@@ -180,17 +180,9 @@ export default function GraduandsView() {
                     {b.name}
                   </option>
                 ))}
-              </select>
+              </FilterSelect>
             )}
-            <div className="relative">
-              <MagnifyingGlassIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
-              <input
-                value={search}
-                onChange={(e) => (setSearch(e.target.value), setPage(1))}
-                placeholder="Search by name"
-                className="w-full rounded-pill border border-neutral-300 py-2 pl-9 pr-3 text-sm sm:w-56 min-h-11 md:min-h-0 focus:outline-none focus:ring-2 focus:ring-accent-400"
-              />
-            </div>
+            <SearchInput value={search} onChange={(v) => (setSearch(v), setPage(1))} placeholder="Search by name…" className="sm:w-56" />
           </div>
         </div>
 

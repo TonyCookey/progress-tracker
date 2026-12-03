@@ -4,7 +4,6 @@ import CreateGroupModal from "@/components/groups/CreateGroupModal";
 import GroupDirectory from "@/components/groups/GroupDirectory";
 import { getGroups } from "@/lib/groups";
 import { getBases } from "@/lib/bases";
-import { getUsers } from "@/lib/users";
 import PageHeader from "@/components/ui/PageHeader";
 import { requirePageSession } from "@/lib/auth";
 import { readScope } from "@/lib/access";
@@ -15,7 +14,7 @@ export default async function SquadsPage({ searchParams }: { searchParams: { bas
   const session = await requirePageSession();
   if (session.user.mustChangePassword) return null; // layout shows the change-password screen
   const scope = await readScope(session);
-  const [squads, bases, leaders] = await Promise.all([getGroups("SQUAD", scope), getBases(), getUsers(scope)]);
+  const [squads, bases] = await Promise.all([getGroups("SQUAD", scope), getBases()]);
   const squadMembers = (g: (typeof squads)[number]) => ({ ...g, _count: { members: g._count.members } });
 
   return (
@@ -28,7 +27,7 @@ export default async function SquadsPage({ searchParams }: { searchParams: { bas
           baseId={searchParams.baseId}
           basePath="/dashboard/squads"
           noun="squad"
-          actions={isManager(session.user.role) ? <CreateGroupModal bases={scope.superadmin ? bases : bases.filter((b) => b.id === scope.ownBaseId)} leaders={leaders} type="SQUAD" /> : undefined}
+          actions={isManager(session.user.role) ? <CreateGroupModal type="SQUAD" /> : undefined}
         />
       </div>
     </RequireAuth>
