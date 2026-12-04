@@ -176,7 +176,7 @@ See `prisma/schema.prisma` for the source of truth. Key points:
 - **MonthlyReport** (added S3): unique per `(baseId, month, year)`. `status` ∈ {DRAFT, FINAL},
   `dataJson` = snapshot of the **auto** figures taken at generation time, `fileKey` = R2 object key
   of the generated .pptx. Manual finance inputs from the bank statement: `openingBalance`,
-  `income`, `expenseItems` (JSON array of `{ description, amount }`). Narrative fields: `theme`,
+  `income`, `incomeItems`, `expenseItems` (JSON arrays of `{ description, amount }`). Narrative fields: `theme`,
   `executiveSummary`, `issues`, `alternativeChurches`, `sundayTeaching`, `description`,
   `victories`/`challenges`/`plans` (JSON string arrays, one bullet per entry), `updateOnTeens`.
 
@@ -751,3 +751,15 @@ Work is organized into **sprint prompt files** (see `/.docs/sprints/` — hidden
 8. AI assistance features (last — only once the system is stable).
 
 Always re-read this file's glossary (§2) and known-bugs list (§9) before starting a sprint.
+
+### Branding and login (Dec 2026)
+
+- Logos live in `public/assets/davids-army-*`; favicons are `app/icon.png` / `app/apple-icon.png` (shield cropped from the logo).
+- Signed-out screens share `components/auth/AuthShell.tsx` (photo slider + form); photos in `public/assets/login` come from thedavidsarmy.com.
+- Checkboxes are styled once in `app/global.css`; use `components/ui/Checkbox.tsx` for labelled rows.
+- Generals' register excludes `BASE_ADMIN` (kept only where already marked present); the teacher-participation API refuses new marks for them.
+
+### Making lieutenants (Dec 2026)
+
+- New converts and first timers share `lib/makeLieutenant.ts` and `components/lieutenants/MakeLieutenantForm.tsx`. `teenId` (not `becameTeen`) decides whether a record is done; a same-name lieutenant in the base returns 409 + `matches` so the user can link instead.
+- Report income = offerings (blank = the app's total) + `incomeItems` lines (tithes, seeds…). `MonthlyReport.income` stays the full total, or null when offerings are left blank; see `lib/reports/income.ts`. Planned: read `income`/`incomeItems`/`expenseItems` from an uploaded bank statement.

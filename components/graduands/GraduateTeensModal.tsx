@@ -137,7 +137,7 @@ export default function GraduateTeensModal({
                       key={c.id}
                       className={clsx("flex cursor-pointer items-center gap-3 px-3 py-2.5 text-sm hover:bg-neutral-50", checked && "bg-accent-50/60")}
                     >
-                      <input type="checkbox" checked={checked} onChange={() => toggle(c.id)} className="h-4 w-4 rounded border-neutral-300 text-accent-600" />
+                      <input type="checkbox" checked={checked} onChange={() => toggle(c.id)} />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium text-neutral-900">{c.name}</span>
                         <span className="block truncate text-xs text-neutral-500">

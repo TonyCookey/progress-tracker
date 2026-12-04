@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
-import { PlusIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { formatMoney } from "@/lib/formatMoney";
 import { formatDateUTC } from "@/lib/formatDate";
 import { readApiError } from "@/lib/apiErrors";
+import { splitIncome, sumItems } from "@/lib/reports/income";
 import type { MonthlyReportData } from "@/lib/reports/monthly";
 import { sanitizeRichText } from "@/lib/richText";
 import LoadingSpinner from "../common/LoadingSpinner";
+import MoneyList, { type MoneyItem } from "./MoneyList";
 import PointsEditor from "./PointsEditor";
 import Card from "@/components/ui/Card";
 import Select from "@/components/ui/Select";
@@ -20,12 +21,13 @@ import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { useToast } from "@/components/ui/Toast";
 
 type Option = { id: string; name: string; label?: string | null };
-type Expense = { description: string; amount: string };
 
 type Values = {
   openingBalance: string;
-  income: string;
-  expenses: Expense[];
+  /** Blank = whatever offerings the app has. */
+  offerings: string;
+  otherIncome: MoneyItem[];
+  expenses: MoneyItem[];
   theme: string;
   sundayTeaching: string;
   victories: string[];
@@ -37,6 +39,7 @@ type Values = {
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
+const moneyItems = (v: unknown): MoneyItem[] => (Array.isArray(v) ? v.map((e: any) => ({ description: text(e.description), amount: text(e.amount) })) : []);
 const text = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
 export type ReportSelection = { baseId: string; month: number; year: number };
@@ -90,10 +93,12 @@ export default function MonthlyReportBuilder({ initial, onSaved, onDirtyChange }
       const { auto, draft } = await res.json();
       // A newer month was picked while this one loaded.
       if (id !== request.current) return;
+      const otherIncome = moneyItems(draft?.incomeItems);
       const next: Values = {
         openingBalance: text(draft?.openingBalance),
-        income: text(draft?.income ?? (auto.offeringsTotal.total || "")),
-        expenses: Array.isArray(draft?.expenseItems) ? draft.expenseItems.map((e: any) => ({ description: text(e.description), amount: text(e.amount) })) : [],
+        offerings: draft?.income == null ? "" : text(splitIncome(Number(draft.income), draft.incomeItems ?? [], 0).offerings),
+        otherIncome,
+        expenses: moneyItems(draft?.expenseItems),
         theme: text(draft?.theme),
         sundayTeaching: sanitizeRichText(draft?.sundayTeaching),
         victories: list(draft?.victories),
@@ -138,23 +143,24 @@ export default function MonthlyReportBuilder({ initial, onSaved, onDirtyChange }
     setValues((v) => v && { ...v, [key]: value });
     setErrors((e) => (e[key] ? { ...e, [key]: "" } : e));
   };
-  const setExpense = (i: number, change: Partial<Expense>) => {
-    set("expenses", values!.expenses.map((e, j) => (j === i ? { ...e, ...change } : e)));
-  };
-
   // Untouched rows are ignored; a half-filled one is an error.
-  const filledExpenses = (v: Values) => v.expenses.filter((e) => e.description.trim() || Number(e.amount));
+  const filled = (items: MoneyItem[]) => items.filter((e) => e.description.trim() || Number(e.amount));
+  const toSend = (items: MoneyItem[]) => filled(items).map((e) => ({ description: e.description.trim(), amount: Number(e.amount) || 0 }));
 
   const save = async (forGenerate: boolean): Promise<boolean> => {
     if (!values) return false;
     const found: Record<string, string> = {};
-    if (filledExpenses(values).some((e) => !e.description.trim())) found.expenses = "Every expense needs a description.";
-    if (filledExpenses(values).some((e) => Number(e.amount) < 0)) found.expenses = "Expenses can't be negative.";
+    if (Number(values.offerings) < 0) found.offerings = "Offerings can't be negative.";
+    for (const [key, one, many] of [["otherIncome", "income line", "Other income"], ["expenses", "expense", "Expenses"]] as const) {
+      const items = filled(values[key]);
+      if (items.some((e) => !e.description.trim())) found[key] = `Every ${one} needs a description.`;
+      if (items.some((e) => Number(e.amount) < 0)) found[key] = `${many} can't be negative.`;
+    }
     if (forGenerate && values.openingBalance === "") found.openingBalance = "Enter the opening balance (0 if there was none)";
     setErrors(found);
     if (Object.keys(found).length) {
       toast.error(Object.values(found)[0]);
-      document.getElementById(found.openingBalance ? "openingBalance" : "expenses")?.scrollIntoView({ block: "center", behavior: "smooth" });
+      document.getElementById(["openingBalance", "offerings", "otherIncome", "expenses"].find((key) => found[key])!)?.scrollIntoView({ block: "center", behavior: "smooth" });
       return false;
     }
     const res = await fetch("/api/reports/monthly", {
@@ -165,8 +171,9 @@ export default function MonthlyReportBuilder({ initial, onSaved, onDirtyChange }
         month,
         year,
         openingBalance: values.openingBalance === "" ? null : Number(values.openingBalance),
-        income: values.income === "" ? null : Number(values.income),
-        expenseItems: filledExpenses(values).map((e) => ({ description: e.description.trim(), amount: Number(e.amount) || 0 })),
+        income: values.offerings === "" ? null : sumItems([{ amount: values.offerings }, ...values.otherIncome]),
+        incomeItems: toSend(values.otherIncome),
+        expenseItems: toSend(values.expenses),
         theme: values.theme,
         sundayTeaching: values.sundayTeaching,
         victories: values.victories,
@@ -232,9 +239,12 @@ export default function MonthlyReportBuilder({ initial, onSaved, onDirtyChange }
 
   const years = Array.from(new Set([...Array.from({ length: 4 }, (_, i) => now.getFullYear() - 2 + i), year])).sort();
   const opening = Number(values?.openingBalance) || 0;
-  const income = Number(values?.income) || 0;
-  const spent = (values?.expenses ?? []).reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-  const gap = auto ? Math.round((income - auto.offeringsTotal.total) * 100) / 100 : 0;
+  const appOfferings = auto?.offeringsTotal.total ?? 0;
+  const offerings = values?.offerings ? Number(values.offerings) : appOfferings;
+  const other = sumItems(values?.otherIncome ?? []);
+  const income = sumItems([{ amount: offerings }, { amount: other }]);
+  const spent = sumItems(values?.expenses ?? []);
+  const gap = sumItems([{ amount: offerings }, { amount: -appOfferings }]);
   const attendance = auto?.attendance;
   const previous = attendance?.trend[attendance.trend.length - 2];
 
@@ -333,75 +343,41 @@ export default function MonthlyReportBuilder({ initial, onSaved, onDirtyChange }
                 onChange={(e) => set("openingBalance", e.target.value)}
               />
               <Input
-                id="income"
+                id="offerings"
                 type="number"
                 inputMode="decimal"
                 step="0.01"
-                label="Income (₦)"
+                min="0"
+                label="Offerings (₦)"
+                placeholder={String(appOfferings)}
+                error={errors.offerings}
                 hint={
                   gap === 0
-                    ? `Matches the offerings recorded in the app.`
-                    : `${formatMoney(Math.abs(gap))} ${gap > 0 ? "more" : "less"} than the offerings recorded in the app (${formatMoney(auto.offeringsTotal.total)}).`
+                    ? `Leave empty to use the offerings in the app (${formatMoney(appOfferings)}).`
+                    : gap > 0
+                      ? `${formatMoney(gap)} more than the offerings in the app (${formatMoney(appOfferings)}). If that is tithes or seeds, list it under Other income instead.`
+                      : `${formatMoney(-gap)} less than the offerings in the app (${formatMoney(appOfferings)}). Please check it.`
                 }
-                value={values.income}
-                onChange={(e) => set("income", e.target.value)}
+                value={values.offerings}
+                onChange={(e) => set("offerings", e.target.value)}
               />
             </div>
 
-            <div id="expenses" role="group" aria-label="Expenses" className="mt-5">
-              <h3 className="mb-2 text-sm font-semibold text-neutral-900">Expenses</h3>
-              <div className="space-y-2">
-                {values.expenses.map((expense, i) => (
-                  <div key={i} className="flex items-start gap-2">
-                    <Input
-                      aria-label={`Expense ${i + 1} description`}
-                      placeholder="What it was for"
-                      maxLength={120}
-                      value={expense.description}
-                      onChange={(e) => setExpense(i, { description: e.target.value })}
-                    />
-                    <Input
-                      aria-label={`Expense ${i + 1} amount`}
-                      type="number"
-                      inputMode="decimal"
-                      step="0.01"
-                      min="0"
-                      placeholder="₦"
-                      wrapperClassName="!w-28 shrink-0 sm:!w-40"
-                      value={expense.amount}
-                      onChange={(e) => setExpense(i, { amount: e.target.value })}
-                    />
-                    <button
-                      type="button"
-                      aria-label={`Remove expense ${i + 1}`}
-                      onClick={() => set("expenses", values.expenses.filter((_, j) => j !== i))}
-                      className="flex h-11 w-9 shrink-0 items-center justify-center rounded-md text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-400 md:h-9"
-                    >
-                      <XMarkIcon className="h-4 w-4" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-              {errors.expenses && (
-                <p className="mt-1 text-xs text-danger-500" role="alert">
-                  {errors.expenses}
-                </p>
-              )}
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                className={values.expenses.length ? "mt-2" : ""}
-                leftIcon={<PlusIcon className="h-4 w-4" />}
-                onClick={() => set("expenses", [...values.expenses, { description: "", amount: "" }])}
-              >
-                Add expense
-              </Button>
-            </div>
+            <MoneyList
+              id="otherIncome"
+              title="Other income"
+              noun="other income"
+              hint="Money on the statement that isn't an offering in the app, such as tithes and seeds."
+              placeholder="What it was, e.g. Tithes"
+              items={values.otherIncome}
+              error={errors.otherIncome}
+              onChange={(items) => set("otherIncome", items)}
+            />
+            <MoneyList id="expenses" title="Expenses" noun="expense" placeholder="What it was for" items={values.expenses} error={errors.expenses} onChange={(items) => set("expenses", items)} />
 
             <dl className="mt-5 grid grid-cols-2 gap-4 border-t border-neutral-200 pt-4 md:grid-cols-4">
               <Figure label="Opening balance" value={formatMoney(opening)} />
-              <Figure label="Income" value={formatMoney(income)} />
+              <Figure label="Total income" value={formatMoney(income)} note={other ? `Offerings ${formatMoney(offerings)} + other ${formatMoney(other)}` : undefined} />
               <Figure label="Total expenses" value={formatMoney(spent)} />
               <Figure label="Closing balance" value={formatMoney(opening + income - spent)} />
             </dl>

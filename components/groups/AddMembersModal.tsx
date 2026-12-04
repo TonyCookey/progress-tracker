@@ -76,13 +76,13 @@ export default function AddMembersModal({ endpoint, name, kind, onAdded }: { end
       </Button>
       <Modal isOpen={isOpen} onClose={() => !saving && setIsOpen(false)} title={`Add lieutenants to ${name}`} size="lg">
         <Input label="Search" id="member-search" placeholder="Search by name…" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <div className="mt-3 max-h-[45vh] overflow-y-auto divide-y divide-neutral-100" aria-busy={!teens && !error}>
+        <div className="mt-3 max-h-[45vh] overflow-y-auto space-y-0.5 rounded-xl border border-neutral-200 p-1.5" aria-busy={!teens && !error}>
           {error ? (
-            <p className="py-4 text-sm text-danger-500">{error}</p>
+            <p className="p-4 text-sm text-danger-500">{error}</p>
           ) : !teens ? (
-            <p className="py-4 text-sm text-neutral-500">Loading…</p>
+            <p className="p-4 text-sm text-neutral-500">Loading…</p>
           ) : visible.length === 0 ? (
-            <p className="py-4 text-sm text-neutral-500">{teens.length ? "Nobody matches that name." : "Nobody left to add."}</p>
+            <p className="p-4 text-sm text-neutral-500">{teens.length ? "Nobody matches that name." : "Nobody left to add."}</p>
           ) : (
             visible.map((t) => (
               <Checkbox
@@ -92,6 +92,7 @@ export default function AddMembersModal({ endpoint, name, kind, onAdded }: { end
                 hint={t.current ? `Currently in ${t.current.name}` : undefined}
                 checked={picked.has(t.id)}
                 onChange={() => toggle(t.id)}
+                wrapperClassName="items-center"
               />
             ))
           )}

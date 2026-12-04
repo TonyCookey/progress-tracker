@@ -3,6 +3,7 @@ import PptxGenJS from "pptxgenjs";
 import { formatMoney } from "@/lib/formatMoney";
 import { parseRichText, type Block as TextBlock } from "@/lib/richText";
 import { DAVIDS_ARMY_LOGO_BASE64 } from "./davidsArmyLogoBase64";
+import { splitIncome, type MoneyItem } from "./income";
 import type { MonthlyReportData } from "./monthly";
 
 // The monthly report as presented to the church. Every slide earns its place: sections with
@@ -33,7 +34,9 @@ export type MonthlyReportInput = {
   year: number;
   auto: MonthlyReportData;
   openingBalance: number;
+  /** Full income; incomeItems are the part of it that isn't offerings. */
   income: number;
+  incomeItems: MoneyItem[];
   expenseItems: { description: string; amount: number }[];
   theme: string;
   sundayTeaching: string;
@@ -312,13 +315,21 @@ export function buildMonthlyReportPptx(data: MonthlyReportInput): PptxGenJS {
   const cell = (text: string, options: PptxGenJS.TableCellProps = {}): PptxGenJS.TableCell => ({ text, options: { border: [{ type: "none" }, { type: "none" }, { type: "solid", color: RULE, pt: 0.75 }, { type: "none" }], ...options } });
   const row = (name: string, amount: number, options: PptxGenJS.TableCellProps = {}): PptxGenJS.TableRow => [cell(name, options), cell(formatMoney(amount), { ...options, align: "right" })];
   const strong = { bold: true, color: INK };
-  // A short list sits inside the summary; a long one gets its own slide after it.
-  const inline = data.expenseItems.length <= 8;
+  // With other income the offerings get their own line too, so the lines add up to the total.
+  const { offerings } = splitIncome(data.income, data.incomeItems, data.income);
+  const incomeLines = data.incomeItems.length ? [...(offerings ? [{ description: "Offerings", amount: offerings }] : []), ...data.incomeItems] : [];
+  const incomeRows = incomeLines.map((e) => row(e.description, e.amount, { color: MUTED }));
   const expenseRows = data.expenseItems.map((e) => row(e.description, e.amount, { color: MUTED }));
+  // Short lists sit inside the summary; when they don't both fit, the longer one gets its own slide.
+  const ROOM = 8;
+  const bothFit = incomeRows.length + expenseRows.length <= ROOM;
+  const expensesInline = expenseRows.length <= ROOM && (bothFit || expenseRows.length < incomeRows.length);
+  const incomeInline = incomeRows.length <= ROOM && (bothFit || !expensesInline);
   const rows: PptxGenJS.TableRow[] = [
     row("Opening balance", data.openingBalance, strong),
-    row("Income", data.income, strong),
-    ...(inline ? expenseRows : []),
+    ...(incomeInline ? incomeRows : []),
+    row(incomeRows.length ? "Total income" : "Income", data.income, strong),
+    ...(expensesInline ? expenseRows : []),
     row("Total expenses", expenses, strong),
     row("Closing balance", closing, { bold: true, color: "FFFFFF", fill: { color: GREEN } }),
   ];
@@ -337,16 +348,18 @@ export function buildMonthlyReportPptx(data: MonthlyReportInput): PptxGenJS {
     label(finance, "Money for the month", 7.75, TOP, 4.8);
     barChart(finance, money, { x: 7.75, y: TOP + 0.4, w: W - LEFT - 7.75, h: BOTTOM - TOP - 0.4 }, shortMoney);
   }
-  if (!inline) {
+  const itemSlides = (title: string, itemRows: PptxGenJS.TableRow[]) => {
     const COLUMN = 12;
-    for (let start = 0; start < expenseRows.length; start += COLUMN * 2) {
-      const slide = contentSlide(start ? "Expenses (continued)" : "Expenses");
-      const part = expenseRows.slice(start, start + COLUMN * 2);
+    for (let start = 0; start < itemRows.length; start += COLUMN * 2) {
+      const slide = contentSlide(start ? `${title} (continued)` : title);
+      const part = itemRows.slice(start, start + COLUMN * 2);
       const half = part.length > 6 ? Math.ceil(part.length / 2) : part.length;
       table(slide, part.slice(0, half), LEFT, 5.7, 15, 0.42);
       if (part.length > half) table(slide, part.slice(half), LEFT + 6.1, 5.7, 15, 0.42);
     }
-  }
+  };
+  if (!incomeInline) itemSlides("Income", incomeRows);
+  if (!expensesInline) itemSlides("Expenses", expenseRows);
 
   // 5. Victories, Challenges, Plans + Update on Teens
   let lists = [

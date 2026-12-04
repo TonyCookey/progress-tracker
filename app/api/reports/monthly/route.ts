@@ -69,6 +69,7 @@ export async function POST(req: Request) {
         generatedBy: session.user.id,
         openingBalance: data.openingBalance,
         income: data.income,
+        incomeItems: data.incomeItems,
         expenseItems: data.expenseItems,
         theme: data.theme,
         sundayTeaching: data.sundayTeaching,
@@ -80,6 +81,7 @@ export async function POST(req: Request) {
       update: {
         openingBalance: data.openingBalance,
         income: data.income,
+        incomeItems: data.incomeItems,
         expenseItems: data.expenseItems,
         theme: data.theme,
         sundayTeaching: data.sundayTeaching,

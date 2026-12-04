@@ -50,7 +50,7 @@ export default function LoginPage() {
 
   return (
     <GuestOnly>
-      <AuthShell title="Welcome back" subtitle="Sign in to the DA Progress Tracker">
+      <AuthShell title="Welcome back" subtitle="Sign in to the David's Army Progress Tracker">
         <form onSubmit={handleLogin} className="space-y-4">
           {notice && <p className="rounded-lg bg-success-50 px-3 py-2 text-sm text-success-700">{notice}</p>}
           {error && (

@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import clsx from "clsx";
@@ -62,7 +63,10 @@ export default function Sidebar() {
   // Sidebar content
   const sidebarContent = (
     <div className="flex flex-col h-full w-full min-h-0">
-      <div className="px-6 py-6 text-lg font-extrabold text-neutral-900">DA Church Tracker</div>
+      <Link href="/dashboard" onClick={() => setOpen(false)} className="mx-5 my-4 block self-start rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-400">
+        <Image src="/assets/davids-army-logo.png" alt="David's Army" width={484} height={312} priority className="h-[76px] w-auto" />
+        <span className="mt-1.5 block text-xs font-semibold text-neutral-500">Progress Tracker</span>
+      </Link>
       <div className="border-t border-neutral-200 mx-6 mb-2" />
       <nav className="mt-2 flex-1 overflow-y-auto pb-4">
         {visibleLinks.map(({ href, label, icon }) => (

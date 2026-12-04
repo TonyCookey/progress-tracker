@@ -45,3 +45,33 @@ body {
     background-size: 1rem;
   }
 }
+
+/* One checkbox everywhere: rounded box that fills with the accent colour and a tick. */
+@layer base {
+  input[type="checkbox"] {
+    appearance: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    flex-shrink: 0;
+    cursor: pointer;
+    border: 1.5px solid theme("colors.neutral.500");
+    border-radius: 0.4rem;
+    background: #fff center / 0.95rem no-repeat;
+    transition: background-color 120ms, border-color 120ms;
+  }
+  input[type="checkbox"]:hover {
+    border-color: theme("colors.accent.600");
+  }
+  input[type="checkbox"]:checked {
+    border-color: theme("colors.accent.600");
+    background-color: theme("colors.accent.600");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='white' stroke-width='3.5'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='m5 12.5 4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+  }
+  input[type="checkbox"]:focus-visible {
+    outline: 2px solid theme("colors.accent.400");
+    outline-offset: 2px;
+  }
+  input[type="checkbox"]:disabled {
+    cursor: not-allowed;
+  }
+}

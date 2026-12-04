@@ -900,10 +900,10 @@ export async function getNewConvertFunnel({ baseId, from, to }: DateRange): Prom
 export type TeachingRatePoint = { userId: string; name: string; taught: number; scheduled: number; rate: number };
 
 // Per-general taught/scheduled rate for the period, from TeacherParticipation -
-// names via safeUserSelect-style fields only (no password/etc).
+// names via safeUserSelect-style fields only (no password/etc). Base Admins aren't generals.
 export async function getTeachingRateComparison({ baseId, from, to }: DateRange): Promise<TeachingRatePoint[]> {
   const records = await prisma.teacherParticipation.findMany({
-    where: { activity: { baseId: baseId ?? undefined, date: { gte: from, lt: to }, ...notDeleted(false) } },
+    where: { activity: { baseId: baseId ?? undefined, date: { gte: from, lt: to }, ...notDeleted(false) }, user: { role: { not: "BASE_ADMIN" } } },
     select: { attended: true, user: { select: { id: true, name: true, deletedAt: true } } },
   });
 
