@@ -2,6 +2,7 @@ import type { Base, MonthlyReport } from "@prisma/client";
 import { buildMonthlyReportPptx, writePptx } from "@/lib/reports/generatePptx";
 import { buildLegacyReportPptx } from "@/lib/reports/legacyPptx";
 import { isRichText, richTextToPlain } from "@/lib/richText";
+import { splitIncome, type MoneyItem } from "@/lib/reports/income";
 import type { MonthlyReportData } from "@/lib/reports/monthly";
 
 export const PPTX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
@@ -34,6 +35,7 @@ export async function buildReportBuffer({
   auto: MonthlyReportData;
   draft: MonthlyReport | null;
 }): Promise<Buffer> {
+  const incomeItems = (draft?.incomeItems as MoneyItem[] | null) ?? [];
   const shared = {
     baseLabel: base.label ?? base.name,
     baseName: base.name,
@@ -41,7 +43,8 @@ export async function buildReportBuffer({
     year,
     auto,
     openingBalance: Number(draft?.openingBalance ?? 0),
-    income: Number(draft?.income ?? auto.offeringsTotal.total),
+    income: splitIncome(draft?.income == null ? null : Number(draft.income), incomeItems, auto.offeringsTotal.total).total,
+    incomeItems,
     expenseItems: (draft?.expenseItems as { description: string; amount: number }[] | null) ?? [],
     theme: draft?.theme ?? "",
     sundayTeaching: draft?.sundayTeaching ?? "",

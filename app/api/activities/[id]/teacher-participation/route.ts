@@ -24,7 +24,9 @@ export async function GET(req: Request, { params }: { params: { id: string } }) 
     const userWhere = activity.isCrossBase || !activity.baseId ? { deletedAt: null, ...baseReadWhere(scope) } : { deletedAt: null, baseId: activity.baseId };
 
     const users = await prisma.user.findMany({
-      where: userWhere,
+      // Base Admins aren't generals. One already marked present stays, so past registers
+      // (e.g. of a general later made Base Admin) keep adding up.
+      where: { AND: [userWhere, { OR: [{ role: { not: "BASE_ADMIN" } }, { teacherParticipation: { some: { activityId, attended: true } } }] }] },
       select: {
         ...safeUserSelect,
         teacherParticipation: {
@@ -76,6 +78,10 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       throw new ApiError(400, "User is not active", { userId: ["User is not active"] });
     }
 
+    if (!existing && user?.role === "BASE_ADMIN") {
+      throw new ApiError(400, "Base Admins aren't on the generals' register", { userId: ["Base Admins aren't on the generals' register"] });
+    }
+
     // Cross-base activities admit any user; base-scoped activities admit only
     // users belonging to that base (mirrors the teen scope check).
     if (!existing && user && !activity.isCrossBase && activity.baseId && user.baseId !== activity.baseId) {
@@ -122,7 +128,7 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
 
     const result = await prisma.$transaction(async (tx) => {
       const [users, existing] = await Promise.all([
-        tx.user.findMany({ where: { id: { in: userIds } }, select: { id: true, baseId: true, deletedAt: true } }),
+        tx.user.findMany({ where: { id: { in: userIds } }, select: { id: true, role: true, baseId: true, deletedAt: true } }),
         tx.teacherParticipation.findMany({ where: { activityId, userId: { in: userIds } }, select: { userId: true } }),
       ]);
       const userById = new Map(users.map((u) => [u.id, u]));
@@ -137,6 +143,7 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
         }
         if (existingIds.has(userId)) continue;
         if (!user || user.deletedAt) fieldErrors[userId] = ["User is not active"];
+        else if (user.role === "BASE_ADMIN") fieldErrors[userId] = ["Base Admins aren't on the generals' register"];
         else if (!activity.isCrossBase && activity.baseId && user.baseId !== activity.baseId) fieldErrors[userId] = ["User is not in this activity's scope"];
       }
       if (Object.keys(fieldErrors).length) {

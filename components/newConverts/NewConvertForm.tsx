@@ -106,7 +106,13 @@ export default function NewConvertForm({ newConvert, onSuccess, onCancel }: { ne
         </FormSection>
         <FormSection title="Follow-up">
           <Checkbox id="nc-followedUp" label="Followed up" {...register("followedUp")} />
-          <Checkbox id="nc-becameTeen" label="Became a lieutenant" {...register("becameTeen")} />
+          <Checkbox
+            id="nc-becameTeen"
+            label="Became a lieutenant"
+            hint="Only marks it here. To add them to the roster, use Make a lieutenant in the ⋯ menu."
+            wrapperClassName={newConvert?.teenId ? "hidden" : undefined}
+            {...register("becameTeen")}
+          />
           <Textarea label="Notes" rows={3} wrapperClassName="md:col-span-2" error={errors.notes?.message} {...register("notes")} />
         </FormSection>
       </FormBody>

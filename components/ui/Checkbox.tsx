@@ -11,12 +11,12 @@ export interface CheckboxProps extends Omit<InputHTMLAttributes<HTMLInputElement
 const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(({ label, hint, wrapperClassName, className, id, ...props }, ref) => {
   const inputId = id ?? props.name;
   return (
-    <label htmlFor={inputId} className={clsx("flex min-h-11 md:min-h-0 cursor-pointer items-start gap-3 rounded-lg py-1", wrapperClassName)}>
+    <label htmlFor={inputId} className={clsx("flex min-h-11 md:min-h-0 cursor-pointer items-start gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-neutral-50 has-[:checked]:bg-accent-50 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60", wrapperClassName)}>
       <input
         ref={ref}
         id={inputId}
         type="checkbox"
-        className={clsx("mt-0.5 h-4 w-4 shrink-0 rounded border-neutral-300 accent-accent-500 focus:ring-2 focus:ring-accent-400", className)}
+        className={className}
         {...props}
       />
       <span className="min-w-0">

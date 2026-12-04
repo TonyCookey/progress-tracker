@@ -17,7 +17,7 @@ import Pagination from "@/components/ui/Pagination";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { useToast } from "@/components/ui/Toast";
 import NewConvertForm, { NewConvert } from "./NewConvertForm";
-import ConvertToTeenForm from "./ConvertToTeenForm";
+import MakeLieutenantForm from "@/components/lieutenants/MakeLieutenantForm";
 
 const progress = (nc: NewConvert) => (
   <span className="inline-flex flex-wrap gap-1">
@@ -118,7 +118,7 @@ export default function NewConvertsTable() {
       <Modal isOpen={!!dialog} onClose={close} title={dialog?.kind === "add" ? "Add new convert" : dialog?.kind === "convert" ? `Make ${dialog.record.name} a lieutenant` : "Edit new convert"} size="lg">
         {dialog?.kind === "add" && <NewConvertForm onSuccess={done} onCancel={close} />}
         {dialog?.kind === "edit" && <NewConvertForm newConvert={dialog.record} onSuccess={done} onCancel={close} />}
-        {dialog?.kind === "convert" && <ConvertToTeenForm newConvert={dialog.record} onSuccess={done} onCancel={close} />}
+        {dialog?.kind === "convert" && <MakeLieutenantForm endpoint={`/api/new-converts/${dialog.record.id}/convert`} record={dialog.record} onSuccess={done} onCancel={close} />}
       </Modal>
       {confirmDialog}
     </div>

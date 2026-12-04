@@ -63,7 +63,8 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
         activityId: data.activityId,
         invitedBy: data.invitedBy,
         followedUp: data.followedUp,
-        becameTeen: data.becameTeen,
+        // Once linked to a lieutenant it stays true.
+        becameTeen: existing.teenId ? true : data.becameTeen,
         teenId: data.teenId,
         notes: data.notes,
       },

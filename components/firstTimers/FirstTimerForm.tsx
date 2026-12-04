@@ -29,6 +29,7 @@ export type FirstTimer = {
   howHeard: string | null;
   followedUp: boolean;
   returned: boolean;
+  teenId: string | null;
   notes: string | null;
 };
 

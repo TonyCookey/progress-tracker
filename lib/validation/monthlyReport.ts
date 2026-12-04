@@ -15,6 +15,13 @@ const lines = z
   .default([])
   .transform((v) => v.filter(Boolean));
 
+const items = (noun: string, negative: string) =>
+  z
+    .array(z.object({ description: z.string().trim().min(1, `Every ${noun} needs a description`).max(120), amount: money.refine((n) => n >= 0, negative) }))
+    .max(60, `Too many entries: add up to 60`)
+    .optional()
+    .default([]);
+
 const period = {
   baseId: z.string().min(1, "Base is required"),
   month: z.coerce.number().int().min(1).max(12),
@@ -26,12 +33,10 @@ const period = {
 export const saveMonthlyReportSchema = z.object({
   ...period,
   openingBalance: money.optional().nullable(),
+  /** Full income, other income lines included. Null = the offerings in the app plus those lines. */
   income: money.optional().nullable(),
-  expenseItems: z
-    .array(z.object({ description: z.string().trim().min(1, "Every expense needs a description").max(120), amount: money.refine((n) => n >= 0, "Expenses can't be negative") }))
-    .max(60, "Up to 60 expenses")
-    .optional()
-    .default([]),
+  incomeItems: items("income line", "Other income can't be negative"),
+  expenseItems: items("expense", "Expenses can't be negative"),
   theme: z.string().trim().max(160, "Keep the theme under 160 characters").optional().nullable(),
   sundayTeaching: richText,
   victories: lines,

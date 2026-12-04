@@ -7,7 +7,7 @@ import { ToastProvider } from "@/components/ui/Toast";
 const inter = Inter({ subsets: ["latin"] });
 
 export const metadata = {
-  title: "DA Progress Tracker",
+  title: "David's Army Progress Tracker",
   description: "Track and manage teen group activities",
 };
 
